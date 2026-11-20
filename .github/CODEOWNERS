@@ -1,0 +1,17 @@
+# Code Owners — otomatis assign reviewer sesuai folder yang diubah
+# Ganti @username dengan GitHub username anggota tim lalu hapus tanda '#' di awal baris
+
+# Default owner untuk seluruh repo
+# * @lead-username
+
+# Frontend (FE)
+# /frontend/ @fe-member-1 @fe-member-2
+
+# Backend (BE)
+# /backend/ @be-member-1 @be-member-2
+
+# AI Engineer (AI)
+# /ai/ @ai-member-1
+
+# Data Science (DS)
+# /ds/ @ds-member-1
