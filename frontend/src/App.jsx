@@ -1,110 +1,92 @@
-import React, { useState } from 'react'
-import { Utensils, Users, ClipboardList, CheckCircle2, ShoppingBag } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { ArrowRight, BarChart3, Check, CheckCircle2, ChefHat, ChevronDown, CircleDollarSign, Clock3, Flame, Minus, PackageCheck, Plus, Search, ShoppingBag, ShoppingCart, Store, TicketCheck, Utensils, X } from 'lucide-react'
+
+const menu = [
+  { id: 'original', name: 'Sate Taichan Original', category: 'Sate Taichan', price: 25000, description: 'Sate ayam bakar dengan sambal khas.' },
+  { id: 'crispy', name: 'Taichan Crispy', category: 'Sate Taichan', price: 28000, description: 'Favorit dengan tekstur ekstra renyah.', popular: true },
+  { id: 'kulit', name: 'Sate Kulit', category: 'Sate Taichan', price: 25000, description: 'Kulit ayam gurih dibakar sempurna.' },
+  { id: 'lontong', name: 'Lontong', category: 'Pelengkap', price: 5000, description: 'Lontong pulen, pas untuk teman sate.' },
+  { id: 'jeruk', name: 'Es Jeruk', category: 'Minuman', price: 8000, description: 'Jeruk segar dingin.' },
+]
+const initialOrders = [
+  { id: 14, customer: 'Raka', type: 'Bungkus', source: 'WhatsApp', items: [{ id: 'crispy', qty: 2, spice: 'Pedas', note: 'Goreng agak garing' }, { id: 'lontong', qty: 1 }, { id: 'jeruk', qty: 1 }], status: 'diproses', paid: true, payment: 'QRIS', checklist: { sambal: true, jeruk: true, asin: false } },
+  { id: 15, customer: 'Meja 2 (Budi)', type: 'Makan di Tempat', source: 'Kasir', items: [{ id: 'crispy', qty: 1 }, { id: 'original', qty: 1 }, { id: 'lontong', qty: 1 }], status: 'antre', paid: false, payment: 'Tunai', checklist: {} },
+  { id: 13, customer: 'Pak Hendra', type: 'Pick-up Gojek', source: 'Kasir', items: [{ id: 'kulit', qty: 2 }, { id: 'lontong', qty: 1 }], status: 'siap', paid: true, payment: 'Tunai', checklist: { sambal: true, jeruk: true, asin: true } },
+]
+const statuses = ['antre', 'diproses', 'siap', 'selesai']
+const statusLabels = { antre: 'Antre', diproses: 'Diproses', siap: 'Siap diambil', selesai: 'Selesai' }
+const categories = ['Semua', 'Sate Taichan', 'Pelengkap', 'Minuman']
+const money = (value) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(value)
+const product = (id) => menu.find((item) => item.id === id)
+const orderTotal = (order) => order.items.reduce((sum, item) => sum + product(item.id).price * item.qty, 0)
+const readOrders = () => { try { return JSON.parse(localStorage.getItem('taichan-orders')) ?? initialOrders } catch { return initialOrders } }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState('kasir')
+  const [orders, setOrders] = useState(readOrders)
+  const [page, setPage] = useState('kasir')
+  const [category, setCategory] = useState('Semua')
+  const [query, setQuery] = useState('')
+  const [cart, setCart] = useState({})
+  const [orderType, setOrderType] = useState('Bungkus')
+  const [customer, setCustomer] = useState('')
+  const [payment, setPayment] = useState('Tunai')
+  const [paid, setPaid] = useState(false)
+  const [spice, setSpice] = useState('Sedang')
+  const [note, setNote] = useState('')
+  const [condiments, setCondiments] = useState({ sambal: true, jeruk: true, asin: true })
+  const [queueFilter, setQueueFilter] = useState('Semua')
+  const [buyerId, setBuyerId] = useState('014')
+  const [notice, setNotice] = useState('')
 
-  return (
-    <div className="min-h-screen bg-slate-50 text-slate-800">
-      {/* Top Navbar */}
-      <header className="sticky top-0 z-50 bg-white border-b border-slate-200 px-4 py-3 shadow-sm">
-        <div className="max-w-5xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="bg-amber-500 text-white p-2 rounded-xl shadow-sm">
-              <Utensils className="w-5 h-5" />
-            </div>
-            <div>
-              <h1 className="text-lg font-bold text-slate-900 leading-tight">Taichan Kating</h1>
-              <p className="text-xs text-slate-500">Sistem Pesanan & Antrean Digital</p>
-            </div>
-          </div>
+  useEffect(() => { localStorage.setItem('taichan-orders', JSON.stringify(orders)) }, [orders])
+  useEffect(() => { if (!notice) return undefined; const timeout = setTimeout(() => setNotice(''), 3200); return () => clearTimeout(timeout) }, [notice])
 
-          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs font-medium">
-            <button
-              onClick={() => setActiveTab('kasir')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all ${
-                activeTab === 'kasir'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <ShoppingBag className="w-4 h-4" />
-              <span>Kasir</span>
-            </button>
-            <button
-              onClick={() => setActiveTab('antrean-karyawan')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all ${
-                activeTab === 'antrean-karyawan'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <ClipboardList className="w-4 h-4" />
-              <span>Dapur/Karyawan</span>
-            </button>
-            <button
-              onClick={() => setActiveTab('status-pembeli')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all ${
-                activeTab === 'status-pembeli'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Users className="w-4 h-4" />
-              <span>Cek Antrean</span>
-            </button>
-          </div>
-        </div>
-      </header>
+  const cartItems = useMemo(() => Object.entries(cart).filter(([, qty]) => qty > 0).map(([id, qty]) => ({ id, qty, ...(id === 'crispy' ? { spice, note } : {}) })), [cart, spice, note])
+  const total = cartItems.reduce((sum, item) => sum + product(item.id).price * item.qty, 0)
+  const visibleMenu = menu.filter((item) => (category === 'Semua' || item.category === category) && item.name.toLowerCase().includes(query.toLowerCase()))
+  const sortedOrders = [...orders].sort((a, b) => b.id - a.id)
+  const filteredOrders = sortedOrders.filter((order) => queueFilter === 'Semua' || order.status === queueFilter.toLowerCase())
+  const activeBuyerOrder = orders.find((order) => String(order.id).padStart(3, '0') === buyerId.replace(/^#/, '').padStart(3, '0'))
+  const changeQty = (id, delta) => setCart((current) => ({ ...current, [id]: Math.max(0, (current[id] ?? 0) + delta) }))
+  const updateOrder = (id, updates) => setOrders((current) => current.map((order) => order.id === id ? { ...order, ...updates } : order))
+  const changeStatus = (order) => { const nextIndex = statuses.indexOf(order.status) + 1; if (nextIndex < statuses.length) updateOrder(order.id, { status: statuses[nextIndex] }) }
+  const submitOrder = () => {
+    if (!cartItems.length) { setNotice('Tambahkan menu ke pesanan terlebih dahulu.'); return }
+    const id = Math.max(0, ...orders.map((order) => order.id)) + 1
+    setOrders((current) => [...current, { id, customer: customer.trim() || 'Pelanggan', type: orderType, source: 'Kasir', items: cartItems, status: 'antre', paid, payment, checklist: { ...condiments } }])
+    setBuyerId(String(id).padStart(3, '0')); setCart({}); setCustomer(''); setPaid(false); setNote('')
+    setNotice(`Pesanan #${String(id).padStart(3, '0')} berhasil dibuat.`)
+  }
+  const navItems = [{ id: 'kasir', label: 'Kasir', icon: ShoppingBag }, { id: 'antrean', label: 'Antrean dapur', icon: ChefHat }, { id: 'pembeli', label: 'Cek antrean', icon: TicketCheck }, { id: 'rekap', label: 'Rekap', icon: BarChart3 }]
 
-      {/* Main Container */}
-      <main className="max-w-5xl mx-auto p-4 md:p-6">
-        {activeTab === 'kasir' && (
-          <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
-            <div className="flex items-center gap-2 mb-4">
-              <ShoppingBag className="w-5 h-5 text-amber-500" />
-              <h2 className="text-base font-semibold text-slate-900">Input Pesanan Baru (Kasir)</h2>
-            </div>
-            <p className="text-sm text-slate-500 mb-6">
-              Halaman ini disiapkan untuk pencatatan pesanan Taichan Kating (Minggu 1).
-            </p>
-
-            <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-sm flex items-start gap-3">
-              <CheckCircle2 className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-semibold">Setup Frontend Berhasil!</p>
-                <p className="text-xs text-amber-800 mt-1">
-                  Stack: React 19 + Vite + Tailwind CSS v4 + Lucide Icons. Siap digunakan untuk pengembangan komponen input pesanan dan integrasi API.
-                </p>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'antrean-karyawan' && (
-          <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
-            <div className="flex items-center gap-2 mb-2">
-              <ClipboardList className="w-5 h-5 text-indigo-500" />
-              <h2 className="text-base font-semibold text-slate-900">Daftar Antrean & Status Pesanan (Karyawan)</h2>
-            </div>
-            <p className="text-sm text-slate-500">
-              Jadwal pengerjaan: Minggu 2 (antre &rarr; diproses &rarr; siap &rarr; selesai).
-            </p>
-          </div>
-        )}
-
-        {activeTab === 'status-pembeli' && (
-          <div className="bg-white rounded-2xl p-6 border border-slate-200 shadow-sm">
-            <div className="flex items-center gap-2 mb-2">
-              <Users className="w-5 h-5 text-emerald-500" />
-              <h2 className="text-base font-semibold text-slate-900">Status & Posisi Antrean (Pelanggan)</h2>
-            </div>
-            <p className="text-sm text-slate-500">
-              Jadwal pengerjaan: Minggu 2 (akses via link/QR pembeli).
-            </p>
-          </div>
-        )}
-      </main>
-    </div>
-  )
+  return <div className="app-shell">
+    <header className="topbar"><div className="topbar-inner"><button className="brand" onClick={() => setPage('kasir')} aria-label="Taichan Kating, ke halaman kasir"><span className="brand-mark"><Flame size={22} /></span><span><strong>Taichan Kating</strong><small>Sistem pesanan & antrean digital</small></span></button><nav className="desktop-nav" aria-label="Navigasi utama">{navItems.map(({ id, label, icon: Icon }) => <button key={id} className={`nav-link ${page === id ? 'active' : ''}`} onClick={() => setPage(id)}><Icon size={17} />{label}</button>)}</nav><div className="open-pill"><span /> Buka hari ini</div></div></header>
+    <main className="main-content">
+      {page === 'kasir' && <>
+        <div className="page-heading"><div><div className="eyebrow"><Store size={14} /> KASIR</div><h1>Buat pesanan baru</h1><p>Pilih menu, sesuaikan pesanan, lalu ambil nomor antrean.</p></div><div className="heading-date"><Clock3 size={16} /> Layanan sedang buka</div></div>
+        <div className="pos-layout"><section className="menu-panel panel"><div className="menu-toolbar"><label className="search-box"><Search size={17} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Cari menu..." aria-label="Cari menu" /></label><div className="category-tabs" role="tablist" aria-label="Kategori menu">{categories.map((item) => <button key={item} className={category === item ? 'selected' : ''} onClick={() => setCategory(item)}>{item}</button>)}</div></div>
+          <div className="menu-grid">{visibleMenu.map((item) => <article className="menu-card" key={item.id}><div className={`food-art food-${item.id}`}><span>{item.id === 'jeruk' ? '🍊' : item.id === 'lontong' ? '🍚' : '🍢'}</span>{item.popular && <span className="popular"><Flame size={12} /> Terlaris</span>}</div><div className="menu-card-content"><div><h3>{item.name}</h3><p>{item.description}</p></div><div className="menu-card-bottom"><strong>{money(item.price)}</strong><div className="qty-control"><button aria-label={`Kurangi ${item.name}`} onClick={() => changeQty(item.id, -1)}><Minus size={14} /></button><span>{cart[item.id] ?? 0}</span><button aria-label={`Tambah ${item.name}`} onClick={() => changeQty(item.id, 1)}><Plus size={14} /></button></div></div></div></article>)}</div>{!visibleMenu.length && <div className="empty-state">Menu tidak ditemukan. Coba kata kunci lain.</div>}</section>
+          <aside className="order-panel panel"><div className="panel-title"><div><span className="eyebrow">PESANAN</span><h2>Ringkasan pesanan</h2></div><span className="item-count">{cartItems.reduce((sum, item) => sum + item.qty, 0)} item</span></div>
+            <div className="field-group"><label>Jenis pesanan</label><div className="choice-row">{['Makan di Tempat', 'Bungkus', 'Pick-up Gojek'].map((type) => <button key={type} className={orderType === type ? 'chosen' : ''} onClick={() => setOrderType(type)}>{type}</button>)}</div></div><div className="field-group"><label htmlFor="customer-name">Nama pemesan <span className="optional">(opsional)</span></label><input id="customer-name" className="text-input" placeholder="Nama pelanggan / driver" value={customer} onChange={(event) => setCustomer(event.target.value)} /></div>
+            {cartItems.length ? <div className="cart-list">{cartItems.map((item) => <div className="cart-row" key={item.id}><div><strong>{item.qty}× {product(item.id).name}</strong><small>{item.id === 'crispy' ? `${item.spice} · ${item.note || 'Tanpa catatan'}` : ' '}</small></div><div className="cart-price"><b>{money(product(item.id).price * item.qty)}</b><button aria-label={`Hapus ${product(item.id).name}`} onClick={() => changeQty(item.id, -item.qty)}><X size={15} /></button></div></div>)}</div> : <div className="cart-empty"><ShoppingCart size={22} /><span>Belum ada menu dipilih</span><small>Pilih menu untuk memulai pesanan.</small></div>}
+            {cart.crispy > 0 && <div className="customize-box"><div className="field-group"><label>Level pedas · Taichan Crispy</label><div className="spice-options">{['Tidak Pedas', 'Sedang', 'Pedas', 'Extra Pedas'].map((option) => <button key={option} onClick={() => setSpice(option)} className={spice === option ? 'chosen' : ''}>{option}</button>)}</div></div><div className="field-group"><label htmlFor="item-note">Catatan dapur</label><input id="item-note" className="text-input" placeholder="Contoh: sambal dipisah" value={note} onChange={(event) => setNote(event.target.value)} /></div></div>}
+            {(orderType === 'Bungkus' || orderType === 'Pick-up Gojek') && <div className="condiment-mini"><strong><PackageCheck size={16} /> Checklist bumbu bungkus</strong><div>{[['sambal', 'Sambal'], ['jeruk', 'Jeruk nipis'], ['asin', 'Bumbu asin']].map(([key, label]) => <label key={key}><input type="checkbox" checked={condiments[key]} onChange={(event) => setCondiments((current) => ({ ...current, [key]: event.target.checked }))} />{label}</label>)}</div></div>}
+            <div className="payment-box"><div className="field-group"><label>Metode pembayaran</label><div className="payment-options">{['Tunai', 'QRIS'].map((method) => <button key={method} className={payment === method ? 'chosen' : ''} onClick={() => setPayment(method)}><CircleDollarSign size={16} />{method}</button>)}</div></div><label className="paid-toggle"><input type="checkbox" checked={paid} onChange={(event) => setPaid(event.target.checked)} /><span>{paid ? 'Pembayaran lunas' : 'Tandai sudah dibayar'}</span></label></div>
+            <div className="total-row"><span>Total</span><strong>{money(total)}</strong></div><button className="primary-button full-button" onClick={submitOrder}><TicketCheck size={18} /> Simpan pesanan & ambil antrean <ArrowRight size={17} /></button>
+          </aside></div>
+      </>}
+      {page === 'antrean' && <><div className="page-heading"><div><div className="eyebrow"><ChefHat size={14} /> OPERASIONAL</div><h1>Antrean dapur</h1><p>Kelola pesanan masuk dan perbarui statusnya secara langsung.</p></div><span className="live-pill"><span /> Diperbarui langsung</span></div>
+        <div className="queue-summary">{statuses.map((status) => <button key={status} onClick={() => setQueueFilter(queueFilter === statusLabels[status] ? 'Semua' : statusLabels[status])} className={`summary-card ${queueFilter === statusLabels[status] ? 'selected' : ''}`}><span>{statusLabels[status]}</span><strong>{orders.filter((order) => order.status === status).length}</strong></button>)}</div><div className="section-toolbar"><div className="filter-tabs">{['Semua', ...statuses.map((status) => statusLabels[status])].map((filter) => <button key={filter} className={queueFilter === filter ? 'selected' : ''} onClick={() => setQueueFilter(filter)}>{filter}</button>)}</div><span>{filteredOrders.length} pesanan</span></div>
+        <div className="queue-grid">{filteredOrders.map((order) => <article className="queue-card panel" key={order.id}><div className="queue-card-head"><div><span className="order-number">#{String(order.id).padStart(3, '0')}</span><span className="source-tag">{order.source}</span></div><span className={`status-badge status-${order.status}`}>{statusLabels[order.status]}</span></div><div className="queue-customer"><h2>{order.customer}</h2><span>{order.type}</span></div><div className="queue-items">{order.items.map((item) => <div key={item.id}><span>{item.qty}× {product(item.id).name}</span><b>{money(product(item.id).price * item.qty)}</b></div>)}</div>{order.items.some((item) => item.note || item.spice) && <div className="kitchen-note"><Flame size={14} /><span>{order.items.filter((item) => item.note || item.spice).map((item) => [item.spice, item.note].filter(Boolean).join(' · ')).join(', ')}</span></div>}
+          {(order.type === 'Bungkus' || order.type === 'Pick-up Gojek') && <div className="condiment-checklist"><strong>Checklist bumbu</strong>{[['sambal', 'Sambal Taichan'], ['jeruk', 'Jeruk nipis'], ['asin', 'Bumbu asin']].map(([key, label]) => <label key={key}><input type="checkbox" checked={Boolean(order.checklist?.[key])} onChange={(event) => updateOrder(order.id, { checklist: { ...order.checklist, [key]: event.target.checked } })} /><span>{label}</span></label>)}</div>}
+          <div className="queue-card-footer"><span className={`payment-status ${order.paid ? 'is-paid' : 'unpaid'}`}><CircleDollarSign size={14} />{order.paid ? `Lunas · ${order.payment}` : 'Belum dibayar'}</span>{!order.paid && <button className="text-action" onClick={() => updateOrder(order.id, { paid: true })}>Tandai lunas</button>}</div><div className="progress-steps">{statuses.map((status, index) => <span key={status} className={index <= statuses.indexOf(order.status) ? 'done' : ''}>{index < statuses.indexOf(order.status) ? <Check size={13} /> : index + 1} {statusLabels[status]}</span>)}</div><button className="primary-button next-status" disabled={order.status === 'selesai'} onClick={() => changeStatus(order)}>{order.status === 'selesai' ? <><CheckCircle2 size={17} /> Pesanan selesai</> : <>Lanjutkan: {statusLabels[statuses[statuses.indexOf(order.status) + 1]]} <ArrowRight size={16} /></>}</button>
+        </article>)}</div>{!filteredOrders.length && <div className="empty-state panel">Belum ada pesanan pada status ini.</div>}</>}
+      {page === 'pembeli' && <><div className="public-heading"><div className="brand-mark"><Flame size={22} /></div><span><strong>Taichan Kating</strong><small>Pelacakan pesanan</small></span></div><section className="buyer-search panel"><div><div className="eyebrow"><TicketCheck size={14} /> CEK PESANAN</div><h1>Lacak antreanmu</h1><p>Masukkan nomor antrean yang tertera pada struk atau link pesanan.</p></div><label className="buyer-input"><span>Nomor antrean</span><div><span>#</span><input inputMode="numeric" value={buyerId} onChange={(event) => setBuyerId(event.target.value.replace(/\D/g, '').slice(0, 3))} placeholder="014" /><button onClick={() => setBuyerId(buyerId.trim())} aria-label="Cari pesanan"><Search size={18} /></button></div></label></section>
+        {activeBuyerOrder ? <div className="buyer-layout"><section className="buyer-status panel"><div className="buyer-order-top"><span className="eyebrow">NOMOR PESANAN</span><span className={`status-badge status-${activeBuyerOrder.status}`}>#{String(activeBuyerOrder.id).padStart(3, '0')}</span></div><h2>{activeBuyerOrder.status === 'selesai' ? 'Pesanan selesai!' : activeBuyerOrder.status === 'siap' ? 'Pesanan siap diambil!' : 'Pesanan sedang disiapkan'}</h2><p>{activeBuyerOrder.status === 'siap' ? 'Silakan menuju kasir untuk mengambil pesanan.' : activeBuyerOrder.status === 'selesai' ? 'Terima kasih sudah memesan di Taichan Kating.' : 'Kami akan memperbarui status pesananmu secara langsung.'}</p><div className="buyer-progress">{statuses.map((status, index) => <div className={`buyer-step ${index <= statuses.indexOf(activeBuyerOrder.status) ? 'done' : ''} ${status === activeBuyerOrder.status ? 'current' : ''}`} key={status}><span className="step-icon">{index < statuses.indexOf(activeBuyerOrder.status) ? <Check size={16} /> : index === 1 ? <Flame size={16} /> : index === 2 ? <PackageCheck size={16} /> : index === 3 ? <CheckCircle2 size={16} /> : <Clock3 size={16} />}</span><span>{statusLabels[status]}</span></div>)}</div><div className="position-callout"><span>Posisi antrean</span><strong>{activeBuyerOrder.status === 'selesai' ? 'Selesai' : `#${orders.filter((order) => order.status !== 'selesai' && order.id <= activeBuyerOrder.id).length}`}</strong><small>di antrean</small></div></section><section className="buyer-details panel"><h2>Detail pesanan</h2><div className="detail-meta"><span>{activeBuyerOrder.customer}</span><span>{activeBuyerOrder.type}</span></div><div className="cart-list">{activeBuyerOrder.items.map((item) => <div className="cart-row" key={item.id}><span>{item.qty}× {product(item.id).name}</span><b>{money(product(item.id).price * item.qty)}</b></div>)}</div><div className="total-row"><span>Total</span><strong>{money(orderTotal(activeBuyerOrder))}</strong></div><div className={`payment-status ${activeBuyerOrder.paid ? 'is-paid' : 'unpaid'}`}><CircleDollarSign size={16} />{activeBuyerOrder.paid ? `Lunas · ${activeBuyerOrder.payment}` : 'Belum dibayar · Bayar di kasir'}</div></section></div> : <div className="empty-state panel">Nomor antrean tidak ditemukan. Periksa kembali nomor pesananmu.</div>}<p className="buyer-footnote">Halaman ini diperbarui otomatis. Simpan nomor antrean untuk melihat status pesanan.</p></>}
+      {page === 'rekap' && <><div className="page-heading"><div><div className="eyebrow"><BarChart3 size={14} /> LAPORAN</div><h1>Rekap penjualan</h1><p>Ringkasan performa dan transaksi hari ini.</p></div><div className="date-pill"><Clock3 size={16} /> Hari ini <ChevronDown size={15} /></div></div>
+        {(() => { const completed = orders.filter((order) => order.paid); const revenue = completed.reduce((sum, order) => sum + orderTotal(order), 0); const sold = orders.reduce((sum, order) => sum + order.items.reduce((sub, item) => sub + item.qty, 0), 0); const channels = ['Makan di Tempat', 'Bungkus', 'Pick-up Gojek']; const channelColors = ['#de211c', '#efb74c', '#6575d5']; const topItems = menu.map((item) => ({ ...item, qty: orders.reduce((sum, order) => sum + order.items.filter((entry) => entry.id === item.id).reduce((sub, entry) => sub + entry.qty, 0), 0) })).sort((a, b) => b.qty - a.qty); return <><div className="kpi-grid"><article className="kpi-card panel"><span><CircleDollarSign size={16} /> Penjualan lunas</span><strong>{money(revenue)}</strong><small>{completed.length} transaksi terbayar</small></article><article className="kpi-card panel"><span><ShoppingBag size={16} /> Total pesanan</span><strong>{orders.length}</strong><small>Semua kanal pesanan</small></article><article className="kpi-card panel"><span><Utensils size={16} /> Menu terjual</span><strong>{sold} <small>porsi</small></strong><small>Jumlah item dipesan</small></article><article className="kpi-card panel"><span><Clock3 size={16} /> Dalam antrean</span><strong>{orders.filter((order) => order.status !== 'selesai').length}</strong><small>Menunggu atau diproses</small></article></div><div className="report-layout"><section className="panel report-panel"><div className="panel-title"><div><span className="eyebrow">KANAL</span><h2>Rincian pesanan</h2></div></div><div className="channel-list">{channels.map((channel, index) => { const count = orders.filter((order) => order.type === channel).length; const percent = orders.length ? Math.round(count / orders.length * 100) : 0; return <div className="channel-row" key={channel}><div><span>{channel}</span><b>{count} pesanan <small>({percent}%)</small></b></div><div className="bar-track"><i style={{ width: `${percent}%`, background: channelColors[index] }} /></div></div> })}</div><div className="best-seller"><span className="eyebrow"><Flame size={14} /> MENU TERLARIS</span><strong>{topItems[0]?.qty ? topItems[0].name : 'Belum ada penjualan'}</strong><small>{topItems[0]?.qty ?? 0} porsi terjual</small></div></section><section className="panel report-panel"><div className="panel-title"><div><span className="eyebrow">TRANSAKSI</span><h2>Riwayat pesanan</h2></div><span className="item-count">{orders.length} transaksi</span></div><div className="transaction-list">{sortedOrders.map((order) => <article className="transaction-row" key={order.id}><div className="transaction-id"><strong>#{String(order.id).padStart(3, '0')}</strong><span>{order.customer} · {order.type}</span></div><div className="transaction-amount"><strong>{money(orderTotal(order))}</strong><span className={order.paid ? 'is-paid' : 'unpaid'}>{order.paid ? 'Lunas' : 'Belum bayar'}</span></div></article>)}</div></section></div></> })()}</>}
+    </main>
+    {notice && <div className="toast" role="status"><CheckCircle2 size={18} />{notice}<button onClick={() => setNotice('')} aria-label="Tutup notifikasi"><X size={16} /></button></div>}
+    <nav className="mobile-nav" aria-label="Navigasi staf">{navItems.map(({ id, label, icon: Icon }) => <button key={id} onClick={() => setPage(id)} className={page === id ? 'active' : ''}><Icon size={19} /><span>{label}</span></button>)}</nav>
+  </div>
 }
