@@ -6,12 +6,20 @@ const OrderContext = createContext();
 export function OrderProvider({ children }) {
   // Local storage synced orders
   const [orders, setOrders] = useState(() => {
-    const saved = localStorage.getItem('tk_orders');
-    return saved ? JSON.parse(saved) : INITIAL_ORDERS;
+    try {
+      const saved = localStorage.getItem('tk_orders');
+      return saved ? JSON.parse(saved) : INITIAL_ORDERS;
+    } catch {
+      return INITIAL_ORDERS;
+    }
   });
 
   useEffect(() => {
-    localStorage.setItem('tk_orders', JSON.stringify(orders));
+    try {
+      localStorage.setItem('tk_orders', JSON.stringify(orders));
+    } catch {
+      // Ignore storage quota errors during auto-sync; handled explicitly on submit
+    }
   }, [orders]);
 
   // Active tab state: 'kasir' | 'detail-konfirmasi' | 'antrean-karyawan' | 'status-pembeli' | 'rekap-penjualan'
@@ -53,15 +61,29 @@ export function OrderProvider({ children }) {
   // Public tracker target order ID
   const [trackingOrderId, setTrackingOrderId] = useState('014');
 
-  // Toast banner notification
+  // Submission loading & error states
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+
+  // Toast banner notification (hidden initially until an action occurs)
   const [toast, setToast] = useState({
-    show: true,
-    queueNumber: '#015',
-    message: 'Pesanan tersimpan! Antrean #015',
-    subMessage: 'Siap diteruskan ke panggangan dapur.'
+    show: false,
+    type: 'success',
+    queueNumber: '',
+    message: '',
+    subMessage: ''
   });
 
+  useEffect(() => {
+    if (!toast?.show) return undefined;
+    const timer = setTimeout(() => {
+      setToast(prev => ({ ...prev, show: false }));
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [toast?.show, toast?.message, toast?.queueNumber, toast?.type]);
+
   const updateCartQty = (id, delta) => {
+    setSubmitError('');
     setCart(prev => ({
       ...prev,
       [id]: Math.max(0, (prev[id] || 0) + delta)
@@ -69,6 +91,7 @@ export function OrderProvider({ children }) {
   };
 
   const setCartItemQty = (id, qty) => {
+    setSubmitError('');
     setCart(prev => ({
       ...prev,
       [id]: Math.max(0, qty)
@@ -107,40 +130,82 @@ export function OrderProvider({ children }) {
 
   const totalItemsCount = Object.values(cart).reduce((a, b) => a + b, 0);
 
-  // Create new order
-  const submitOrder = (customType = orderType) => {
+  // Create new order (async-ready with loading & error handling)
+  const submitOrder = async (customType = orderType) => {
+    if (isSubmitting) return null;
+
     const items = getCartItemsList();
-    if (items.length === 0) return null;
+    if (items.length === 0) {
+      const errMsg = 'Jumlah menu masih kosong (0). Pilih minimal 1 menu terlebih dahulu.';
+      setSubmitError(errMsg);
+      setToast({
+        show: true,
+        type: 'error',
+        queueNumber: '',
+        message: 'Gagal menyimpan pesanan!',
+        subMessage: errMsg
+      });
+      return null;
+    }
 
-    const nextNum = (orders.length + 10).toString().padStart(3, '0');
-    const now = new Date();
-    const timeStr = now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }).replace('.', ':');
+    setSubmitError('');
+    setIsSubmitting(true);
 
-    const newOrder = {
-      id: nextNum,
-      number: `#${nextNum}`,
-      customer: customerName.trim() || `Pelanggan #${nextNum}`,
-      channel: customType === 'Pick-up Gojek' ? 'Pick-up Gojek' : 'Kasir',
-      type: customType,
-      payment: `Lunas - ${paymentMethod}`,
-      status: 'antre',
-      time: timeStr,
-      items: items,
-      total: calculateTotal(),
-      condiments: customType === 'Bungkus' || customType === 'Pick-up Gojek' ? { ...condiments } : null
-    };
+    try {
+      // Simulasi jeda proses simpan/API agar indikator loading terlihat jelas & mencegah double submit
+      await new Promise((resolve) => setTimeout(resolve, 450));
 
-    setOrders(prev => [newOrder, ...prev]);
-    setTrackingOrderId(nextNum);
-    setToast({
-      show: true,
-      queueNumber: `#${nextNum}`,
-      message: `Pesanan tersimpan! Antrean #${nextNum}`,
-      subMessage: 'Siap diteruskan ke panggangan dapur.'
-    });
+      const maxId = orders.reduce((max, o) => {
+        const parsed = Number.parseInt(o.id, 10);
+        return Number.isNaN(parsed) ? max : Math.max(max, parsed);
+      }, 0);
+      const nextNum = String(maxId + 1).padStart(3, '0');
+      const now = new Date();
+      const timeStr = now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }).replace('.', ':');
 
-    resetCart();
-    return newOrder;
+      const newOrder = {
+        id: nextNum,
+        number: `#${nextNum}`,
+        customer: customerName.trim() || `Pelanggan #${nextNum}`,
+        channel: customType === 'Pick-up Gojek' ? 'Pick-up Gojek' : 'Kasir',
+        type: customType,
+        payment: `Lunas - ${paymentMethod}`,
+        status: 'antre',
+        time: timeStr,
+        items: items,
+        total: calculateTotal(),
+        condiments: customType === 'Bungkus' || customType === 'Pick-up Gojek' ? { ...condiments } : null
+      };
+
+      const nextOrders = [newOrder, ...orders];
+      localStorage.setItem('tk_orders', JSON.stringify(nextOrders));
+
+      setOrders(nextOrders);
+      setTrackingOrderId(nextNum);
+      setToast({
+        show: true,
+        type: 'success',
+        queueNumber: `#${nextNum}`,
+        message: `Pesanan tersimpan! Antrean #${nextNum}`,
+        subMessage: 'Siap diteruskan ke panggangan dapur.'
+      });
+
+      resetCart();
+      return newOrder;
+    } catch (error) {
+      const errMsg = error?.message || 'Terjadi kesalahan saat menyimpan pesanan. Silakan coba lagi.';
+      setSubmitError(errMsg);
+      setToast({
+        show: true,
+        type: 'error',
+        queueNumber: '',
+        message: 'Gagal menyimpan pesanan!',
+        subMessage: errMsg
+      });
+      return null;
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   // Kitchen status updater
@@ -194,6 +259,9 @@ export function OrderProvider({ children }) {
         setCondiments,
         trackingOrderId,
         setTrackingOrderId,
+        isSubmitting,
+        submitError,
+        setSubmitError,
         toast,
         setToast,
         submitOrder,

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, Minus, User, Ticket, Flame, Settings2 } from 'lucide-react';
+import { Plus, Minus, User, Ticket, Flame, Settings2, Loader2, AlertCircle } from 'lucide-react';
 import { useOrders } from '../../context/OrderContext';
 import { formatRp } from '../../data/mockData';
 
@@ -15,6 +15,8 @@ export default function KasirView() {
     customerName,
     setCustomerName,
     submitOrder,
+    isSubmitting,
+    submitError,
     setActiveTab
   } = useOrders();
 
@@ -27,9 +29,8 @@ export default function KasirView() {
   const cartItemsList = menu.filter(item => (cart[item.id] || 0) > 0);
   const total = calculateTotal();
 
-  const handleDirectSubmit = () => {
-    if (totalItemsCount === 0) return;
-    submitOrder();
+  const handleDirectSubmit = async () => {
+    await submitOrder();
   };
 
   return (
@@ -231,14 +232,25 @@ export default function KasirView() {
             </span>
           </div>
 
+          {/* Error Feedback */}
+          {submitError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-medium"
+            >
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+              <span>{submitError}</span>
+            </div>
+          )}
+
           {/* Action CTAs */}
           <div className="flex flex-col gap-2 pt-1">
             <button
               type="button"
               onClick={() => setActiveTab('detail-konfirmasi')}
-              disabled={totalItemsCount === 0}
+              disabled={totalItemsCount === 0 || isSubmitting}
               className={`w-full inline-flex items-center justify-center gap-2 min-h-[46px] px-4 py-2.5 rounded-xl border border-slate-300 font-headline text-sm font-bold transition-all ${
-                totalItemsCount === 0
+                totalItemsCount === 0 || isSubmitting
                   ? 'bg-slate-100 text-slate-400 cursor-not-allowed border-slate-200'
                   : 'bg-slate-50 text-slate-800 hover:bg-slate-100 active:scale-[0.98]'
               }`}
@@ -250,15 +262,26 @@ export default function KasirView() {
             <button
               type="button"
               onClick={handleDirectSubmit}
-              disabled={totalItemsCount === 0}
-              className={`w-full inline-flex items-center justify-center gap-2 min-h-[50px] px-4 py-3 rounded-xl font-headline text-sm font-bold text-white shadow-md transition-all ${
-                totalItemsCount === 0
-                  ? 'bg-slate-300 text-slate-500 cursor-not-allowed shadow-none'
-                  : 'bg-primary hover:bg-red-700 active:scale-[0.98] shadow-red-500/20'
+              disabled={isSubmitting}
+              className={`w-full inline-flex items-center justify-center gap-2 min-h-[50px] px-4 py-3 rounded-xl font-headline text-sm font-bold shadow-md transition-all ${
+                isSubmitting
+                  ? 'bg-red-400 text-white cursor-wait shadow-none'
+                  : totalItemsCount === 0
+                  ? 'bg-slate-200 text-slate-600 hover:bg-slate-300 shadow-none'
+                  : 'bg-primary text-white hover:bg-red-700 active:scale-[0.98] shadow-red-500/20'
               }`}
             >
-              <Ticket className="w-5 h-5" />
-              <span>Simpan Pesanan &amp; Ambil Antrean</span>
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                  <span>Menyimpan Pesanan...</span>
+                </>
+              ) : (
+                <>
+                  <Ticket className="w-5 h-5" />
+                  <span>Simpan Pesanan &amp; Ambil Antrean</span>
+                </>
+              )}
             </button>
           </div>
         </div>

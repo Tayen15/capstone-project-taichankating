@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowLeft, Check, Plus, Minus, Trash2, Flame } from 'lucide-react';
+import { ArrowLeft, Check, Plus, Minus, Trash2, Flame, Loader2, AlertCircle } from 'lucide-react';
 import { useOrders } from '../../context/OrderContext';
 import { formatRp } from '../../data/mockData';
 
@@ -24,6 +24,8 @@ export default function DetailKonfirmasiModal() {
     condiments,
     setCondiments,
     submitOrder,
+    isSubmitting,
+    submitError,
     setActiveTab
   } = useOrders();
 
@@ -43,8 +45,8 @@ export default function DetailKonfirmasiModal() {
     setCondiments(prev => ({ ...prev, [key]: !prev[key] }));
   };
 
-  const handleConfirmOrder = () => {
-    const created = submitOrder();
+  const handleConfirmOrder = async () => {
+    const created = await submitOrder();
     if (created) {
       setActiveTab('antrean-karyawan');
     }
@@ -290,17 +292,36 @@ export default function DetailKonfirmasiModal() {
             </span>
           </div>
 
+          {submitError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-medium"
+            >
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+              <span>{submitError}</span>
+            </div>
+          )}
+
           <button
             type="button"
             onClick={handleConfirmOrder}
-            disabled={activeItems.length === 0}
-            className={`w-full inline-flex items-center justify-center gap-2 min-h-[50px] px-6 py-3 rounded-xl font-headline text-sm font-bold text-white shadow-md transition-all ${
-              activeItems.length === 0
-                ? 'bg-slate-300 text-slate-500 cursor-not-allowed shadow-none'
-                : 'bg-primary hover:bg-red-700 active:scale-[0.98] shadow-red-500/20'
+            disabled={isSubmitting}
+            className={`w-full inline-flex items-center justify-center gap-2 min-h-[50px] px-6 py-3 rounded-xl font-headline text-sm font-bold shadow-md transition-all ${
+              isSubmitting
+                ? 'bg-red-400 text-white cursor-wait shadow-none'
+                : activeItems.length === 0
+                ? 'bg-slate-200 text-slate-600 hover:bg-slate-300 shadow-none'
+                : 'bg-primary text-white hover:bg-red-700 active:scale-[0.98] shadow-red-500/20'
             }`}
           >
-            <span>Konfirmasi Pesanan &amp; Masuk Antrean Dapur</span>
+            {isSubmitting ? (
+              <>
+                <Loader2 className="w-5 h-5 animate-spin" />
+                <span>Menyimpan Pesanan...</span>
+              </>
+            ) : (
+              <span>Konfirmasi Pesanan &amp; Masuk Antrean Dapur</span>
+            )}
           </button>
         </section>
       </main>

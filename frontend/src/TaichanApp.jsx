@@ -17,7 +17,7 @@ function MainContent() {
       {activeTab !== 'status-pembeli' && <Header />}
 
       {/* Toast Notification Banner */}
-      {activeTab === 'kasir' && <Toast />}
+      {activeTab !== 'status-pembeli' && <Toast />}
 
       {/* Dynamic Views */}
       {activeTab === 'kasir' && <KasirView />}
