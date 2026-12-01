@@ -1,0 +1,14 @@
+menu_id,menu_name,category,price,is_active
+M01,Taichan Original,sate,20000,True
+M02,Taichan Kulit,sate,20000,True
+M03,Taichan Mix,sate,20000,True
+M04,Taichan Crispy,sate,23000,True
+M05,Taichan Telur Gulung,sate,23000,True
+M06,Air Mineral,minuman,4000,True
+M07,Teh Manis/Tawar,minuman,5000,True
+M08,Cappucino,minuman,7000,True
+M09,Jeruk,minuman,7000,True
+M10,Nasi,pelengkap,4000,True
+M11,Lontong,pelengkap,4000,True
+M12,Mie,pelengkap,4000,True
+M13,Extra Mozzarella,add_on,3000,True
