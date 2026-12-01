@@ -36,6 +36,38 @@ python generate_dummy_data.py   # opsional, CSV sudah ada di data/
 jupyter notebook analisis_penjualan_taichan_kating.ipynb
 ```
 
+## Akses data untuk tim lain
+
+Semua CSV bisa langsung dibaca lewat URL di bawah, tanpa clone repo. URL mengarah ke branch `dev`, jadi aktif setelah PR DS di-merge.
+
+| File | Isi | URL |
+|---|---|---|
+| `menus.csv` | 13 menu dan harga asli | https://raw.githubusercontent.com/Tayen15/capstone-project-taichankating/dev/ds/data/menus.csv |
+| `orders.csv` | Pesanan (dummy, 5 Okt–30 Nov 2026) | https://raw.githubusercontent.com/Tayen15/capstone-project-taichankating/dev/ds/data/orders.csv |
+| `order_details.csv` | Item per pesanan | https://raw.githubusercontent.com/Tayen15/capstone-project-taichankating/dev/ds/data/order_details.csv |
+| `payments.csv` | Pembayaran | https://raw.githubusercontent.com/Tayen15/capstone-project-taichankating/dev/ds/data/payments.csv |
+| `rekap_harian.csv` | Pesanan, penjualan, rata-rata transaksi per hari | https://raw.githubusercontent.com/Tayen15/capstone-project-taichankating/dev/ds/output/rekap_harian.csv |
+| `penjualan_per_menu.csv` | Porsi dan penjualan per menu | https://raw.githubusercontent.com/Tayen15/capstone-project-taichankating/dev/ds/output/penjualan_per_menu.csv |
+| `pesanan_per_jam.csv` | Rata-rata pesanan per jam | https://raw.githubusercontent.com/Tayen15/capstone-project-taichankating/dev/ds/output/pesanan_per_jam.csv |
+
+Catatan: `orders.csv` sengaja masih berisi masalah data (pesanan dobel, nama kosong, penulisan kanal tidak seragam) untuk latihan cleaning di notebook. Untuk seed database atau uji aplikasi, bersihkan dulu seperti di bagian Cleaning notebook, atau pakai file di `output/`.
+
+**Python (AI / DS):**
+
+```python
+import pandas as pd
+BASE = "https://raw.githubusercontent.com/Tayen15/capstone-project-taichankating/dev/ds"
+menus = pd.read_csv(f"{BASE}/data/menus.csv")
+rekap = pd.read_csv(f"{BASE}/output/rekap_harian.csv")
+```
+
+**JavaScript (FE / BE):**
+
+```js
+const BASE = "https://raw.githubusercontent.com/Tayen15/capstone-project-taichankating/dev/ds";
+const csv = await fetch(`${BASE}/output/rekap_harian.csv`).then((r) => r.text());
+```
+
 ## Pertanyaan bisnis
 
 1. Jam dan hari apa pesanan paling ramai?
