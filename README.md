@@ -26,14 +26,14 @@ Aplikasi pencatatan pesanan, antrean, dan rekap penjualan untuk UMKM **Taichan K
 
 ## Stack
 
-| Bagian               | Teknologi                                                                                        |
-| -------------------- | ------------------------------------------------------------------------------------------------ |
-| Monorepo             | Bun workspaces, TypeScript 6 strict, oxlint, oxfmt                                               |
-| API (`apps/api`)     | Elysia, Drizzle ORM, PostgreSQL 17, OpenAPI (`/openapi`)                                         |
-| Web (`apps/web`)     | Astro (static) + React islands, Tailwind CSS v4, komponen shadcn/radix, TanStack Query, Recharts |
-| FE ↔ BE              | Eden Treaty: tipe request/response diambil langsung dari kode API, tanpa generate                |
-| Gen AI (`ai/`)       | FastAPI, Pydantic                                                                                |
-| Data Science (`ds/`) | Python, pandas, Jupyter                                                                          |
+| Bagian               | Teknologi                                                                                                |
+| -------------------- | -------------------------------------------------------------------------------------------------------- |
+| Monorepo             | Bun workspaces, TypeScript 6 strict, oxlint, oxfmt                                                       |
+| API (`apps/api`)     | Elysia, Drizzle ORM, PostgreSQL 17, OpenAPI (`/openapi`)                                                 |
+| Web (`apps/web`)     | Astro (static) + React islands, Tailwind CSS v4, komponen shadcn/radix, TanStack Query + Table, Recharts |
+| FE ↔ BE              | Eden Treaty: tipe request/response diambil langsung dari kode API, tanpa generate                        |
+| Gen AI (`ai/`)       | FastAPI, Pydantic                                                                                        |
+| Data Science (`ds/`) | Python, pandas, Jupyter                                                                                  |
 
 ```text
 apps/api          REST API + skema DB + migrasi

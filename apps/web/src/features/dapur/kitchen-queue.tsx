@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query'
 import {
   ORDER_STATUS_LABEL,
   type OrderStatus,
@@ -10,7 +11,7 @@ import { AppProviders } from '@/components/app/app-providers'
 import { EmptyState, ErrorState, GridSkeleton } from '@/components/app/states'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { useOrders } from '@/lib/queries'
+import { orderQueries } from '@/lib/query'
 import { cn } from '@/lib/utils'
 import { OrderCard } from './order-card'
 
@@ -29,7 +30,7 @@ const FILTERS: { value: Filter; label: string; statuses?: OrderStatus[] }[] = [
 function KitchenQueue() {
   const [date, setDate] = useState(toBusinessDate())
   const [filter, setFilter] = useState<Filter>('aktif')
-  const orders = useOrders(date)
+  const orders = useQuery(orderQueries.list({ date }))
 
   const counts = useMemo(() => {
     const result = new Map<Filter, number>()

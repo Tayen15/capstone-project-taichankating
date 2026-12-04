@@ -1,6 +1,6 @@
 # Web (`apps/web`)
 
-Astro (output static) dengan React islands, Tailwind CSS v4, komponen gaya shadcn (radix-ui), TanStack Query, dan Eden Treaty ke API.
+Astro (output static) dengan React islands, Tailwind CSS v4, komponen gaya shadcn (radix-ui), TanStack Query + TanStack Table, dan Eden Treaty ke API.
 
 ```text
 src/
@@ -8,8 +8,9 @@ src/
 ├── layouts/            # BaseLayout, StaffLayout (nav desktop + bawah mobile)
 ├── features/<halaman>/ # React island per halaman
 ├── components/ui/      # button, card, dialog, table, tabs, chart, ...
-├── components/app/     # StatCard, EmptyState, ErrorState, badge status
-├── lib/                # api.ts (Eden), queries.ts (hook data), csv, dates
+├── components/app/     # DataTable, StatCard, EmptyState, ErrorState, badge status
+├── lib/query/          # TanStack Query: keys, queryOptions, mutations, client
+├── lib/                # api.ts (Eden + unwrap), csv, dates
 └── styles/global.css   # Tailwind v4 + token warna Taichan Kating
 ```
 

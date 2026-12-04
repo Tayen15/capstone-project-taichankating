@@ -56,7 +56,12 @@ Test API memakai PGlite (Postgres in-process), jadi tidak butuh Docker. Python: 
 ### Web (`apps/web`)
 
 - Halaman `.astro` hanya layout; interaksi di React island (`client:load`) di `src/features/<halaman>/`.
-- Panggil API hanya lewat `src/lib/queries.ts` (TanStack Query + Eden `api`). Jangan `fetch` manual dan jangan menulis tipe respons manual: ambil dari Eden.
+- Data lewat `src/lib/query/` (TanStack Query + Eden `api`). Jangan `fetch` manual, jangan `useEffect` untuk fetching, jangan menulis tipe respons manual (ambil dari Eden).
+  - `keys.ts`: query key hierarkis (`queryKeys.orders.list(params)`). Jangan menulis array key manual.
+  - `options.ts`: `queryOptions` per domain. Komponen memanggil `useQuery(orderQueries.list({ date }))`; key, fetcher, `staleTime`, polling, dan tipe ada di satu tempat.
+  - `mutations.ts`: hook mutasi. Aksi yang terasa instan (status, bayar, checklist) memakai optimistic update + rollback, lalu invalidasi `orders`, `queue`, `reports`.
+  - `client.ts`: default `staleTime` 30 dtk, error 4xx tidak di-retry, toast error mutasi global (isi `meta.errorTitle`, jangan `onError` + toast di komponen).
+- Tabel data pakai `DataTable` (`src/components/app/data-table.tsx`, TanStack Table v8): definisi `ColumnDef` di luar komponen, `meta: { numeric: true }` untuk angka, `pageSize` untuk pagination, `footer` untuk total.
 - Komponen dasar di `src/components/ui` (gaya shadcn, radix-ui). Tambah komponen baru dengan pola yang sama; warna lewat token di `src/styles/global.css` (`bg-primary`, `text-status-antre-fg`), bukan hex.
 - Komponen dalam `.astro` memakai `className` untuk ikon lucide-react, `class` untuk elemen HTML.
 - Setiap state: loading (`Skeleton`), kosong (`EmptyState`), error (`ErrorState` + coba lagi).

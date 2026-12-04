@@ -1,7 +1,8 @@
+import { useQuery } from '@tanstack/react-query'
 import { formatQueueNumber } from '@taichan/shared'
 import { AppProviders } from '@/components/app/app-providers'
 import { ErrorState } from '@/components/app/states'
-import { useQueueBoard } from '@/lib/queries'
+import { queueQueries } from '@/lib/query'
 import { cn } from '@/lib/utils'
 
 function Column({
@@ -42,7 +43,7 @@ function Column({
 }
 
 function Board() {
-  const board = useQueueBoard()
+  const board = useQuery(queueQueries.board())
   if (board.isError) return <ErrorState error={board.error} onRetry={() => board.refetch()} />
   const data = board.data ?? { waiting: [], inProgress: [], ready: [] }
   return (

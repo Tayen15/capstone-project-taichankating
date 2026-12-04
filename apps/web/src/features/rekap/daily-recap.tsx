@@ -2,6 +2,7 @@
  * T36 — Rekap penjualan harian untuk owner.
  * Definisi angka mengikuti notebook DS (lihat docs/api-contract.md#definisi-angka).
  */
+import { useQuery } from '@tanstack/react-query'
 import {
   MENU_CATEGORY_LABEL,
   ORDER_SOURCE_LABEL,
@@ -12,26 +13,19 @@ import {
   toBusinessDate,
 } from '@taichan/shared'
 import { Ban, Clock, Download, Receipt, Wallet } from 'lucide-react'
+import type { ColumnDef } from '@tanstack/react-table'
 import { useState } from 'react'
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts'
 import { AppProviders } from '@/components/app/app-providers'
+import { DataTable } from '@/components/app/data-table'
 import { StatCard } from '@/components/app/stat-card'
 import { EmptyState, ErrorState, GridSkeleton } from '@/components/app/states'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from '@/components/ui/chart'
 import { Input } from '@/components/ui/input'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableFooter,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import { downloadCsv } from '@/lib/csv'
-import { type DailyReport, useDailyReport } from '@/lib/queries'
+import { type DailyReport, reportQueries } from '@/lib/query'
 import { addDays } from '@/lib/dates'
 
 function Breakdown({
@@ -71,6 +65,46 @@ function Breakdown({
   )
 }
 
+type MenuRow = DailyReport['byMenu'][number]
+
+const sumOf = (rows: { original: MenuRow }[], key: 'quantity' | 'revenue') =>
+  rows.reduce((total, row) => total + row.original[key], 0)
+
+const menuColumns: ColumnDef<MenuRow>[] = [
+  {
+    accessorKey: 'menuName',
+    header: 'Menu',
+    cell: ({ row }) => (
+      <div className="flex flex-col">
+        <span className="font-semibold">{row.original.menuName}</span>
+        <span className="text-xs text-muted-foreground">
+          {MENU_CATEGORY_LABEL[row.original.category]}
+        </span>
+      </div>
+    ),
+    footer: 'Total',
+  },
+  {
+    accessorKey: 'quantity',
+    header: 'Porsi',
+    meta: { numeric: true },
+    footer: ({ table }) => sumOf(table.getCoreRowModel().rows, 'quantity'),
+  },
+  {
+    accessorKey: 'revenue',
+    header: 'Penjualan',
+    meta: { numeric: true },
+    cell: ({ getValue }) => formatRupiah(getValue<number>()),
+    footer: ({ table }) => formatRupiah(sumOf(table.getCoreRowModel().rows, 'revenue')),
+  },
+  {
+    accessorKey: 'revenueShare',
+    header: '%',
+    meta: { numeric: true, className: 'text-muted-foreground' },
+    cell: ({ getValue }) => getValue<number>().toFixed(1),
+  },
+]
+
 function exportRecap(report: DailyReport) {
   downloadCsv(
     `rekap-${report.date}.csv`,
@@ -87,7 +121,7 @@ function exportRecap(report: DailyReport) {
 function Recap() {
   const today = toBusinessDate()
   const [date, setDate] = useState(today)
-  const report = useDailyReport(date)
+  const report = useQuery(reportQueries.daily(date))
 
   return (
     <div className="flex flex-col gap-5">
@@ -184,45 +218,17 @@ function RecapBody({ report }: { report: DailyReport }) {
             <Card>
               <CardHeader>
                 <CardTitle>Penjualan per menu</CardTitle>
-                <CardDescription>Urut dari pendapatan terbesar</CardDescription>
+                <CardDescription>Klik judul kolom untuk mengurutkan</CardDescription>
               </CardHeader>
               <CardContent>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Menu</TableHead>
-                      <TableHead className="text-right">Porsi</TableHead>
-                      <TableHead className="text-right">Penjualan</TableHead>
-                      <TableHead className="text-right">%</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {report.byMenu.map((m) => (
-                      <TableRow key={m.menuId}>
-                        <TableCell className="font-semibold">{m.menuName}</TableCell>
-                        <TableCell className="text-right font-mono tabular">{m.quantity}</TableCell>
-                        <TableCell className="text-right font-mono tabular">
-                          {formatRupiah(m.revenue)}
-                        </TableCell>
-                        <TableCell className="text-right font-mono text-muted-foreground tabular">
-                          {m.revenueShare.toFixed(1)}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                  <TableFooter>
-                    <TableRow>
-                      <TableCell>Total</TableCell>
-                      <TableCell className="text-right font-mono tabular">
-                        {report.byMenu.reduce((s, m) => s + m.quantity, 0)}
-                      </TableCell>
-                      <TableCell className="text-right font-mono tabular">
-                        {formatRupiah(totals.revenue)}
-                      </TableCell>
-                      <TableCell />
-                    </TableRow>
-                  </TableFooter>
-                </Table>
+                <DataTable
+                  columns={menuColumns}
+                  data={report.byMenu}
+                  getRowId={(row) => row.menuId}
+                  initialSorting={[{ id: 'revenue', desc: true }]}
+                  showFooter
+                  caption="Penjualan per menu"
+                />
               </CardContent>
             </Card>
 

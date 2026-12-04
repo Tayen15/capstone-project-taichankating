@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query'
 import {
   ORDER_TYPE_LABEL,
   type OrderStatus,
@@ -13,7 +14,7 @@ import { EmptyState, ErrorState } from '@/components/app/states'
 import { PaymentBadge } from '@/components/app/status-badge'
 import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
-import { useQueueTicket } from '@/lib/queries'
+import { queueQueries } from '@/lib/query'
 import { cn } from '@/lib/utils'
 
 const STEPS: { status: OrderStatus; label: string; icon: typeof Clock }[] = [
@@ -44,7 +45,7 @@ function useOrderParam(): string | undefined {
 
 function Tracker() {
   const orderId = useOrderParam()
-  const ticket = useQueueTicket(orderId || null)
+  const ticket = useQuery(queueQueries.ticket(orderId ?? ''))
 
   if (orderId === undefined) return <Skeleton className="h-96" />
   if (orderId === '') {

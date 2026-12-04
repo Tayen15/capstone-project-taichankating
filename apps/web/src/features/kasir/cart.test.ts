@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import type { Menu } from '@/lib/queries'
+import type { Menu } from '@/lib/query'
 import { cartCount, cartTotal, emptyLine, toOrderBody } from './cart'
 
 const menus: Menu[] = [

@@ -1,5 +1,5 @@
 import type { OrderType, PaymentMethod, SpiceLevel, TakeawayCondiment } from '@taichan/shared'
-import type { Menu, OrderCreateBody } from '@/lib/queries'
+import type { Menu, OrderCreateBody } from '@/lib/query'
 
 export interface CartLine {
   quantity: number

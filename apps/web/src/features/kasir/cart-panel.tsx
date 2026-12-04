@@ -14,7 +14,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
-import type { Menu } from '@/lib/queries'
+import type { Menu } from '@/lib/query'
 import { cn } from '@/lib/utils'
 import type { Cart, CartLine, CheckoutForm, PaymentChoice } from './cart'
 

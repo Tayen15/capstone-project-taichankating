@@ -10,7 +10,7 @@ import { EmptyState } from '@/components/app/states'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import type { Menu } from '@/lib/queries'
+import type { Menu } from '@/lib/query'
 import { cn } from '@/lib/utils'
 import type { Cart } from './cart'
 

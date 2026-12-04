@@ -25,6 +25,6 @@ Contoh lengkap: `apps/api/src/modules/menus/` (paling kecil) dan `orders/` (deng
    Modul baru: daftarkan di `src/app.ts` dalam `group('/v1', ...)` dan tambah tag.
 4. **Test** di `apps/api/test/*.test.ts` memakai `createTestApp()` dari `test/helpers.ts` (PGlite, tanpa Docker). Uji jalur sukses dan setiap kode error.
 5. `bun run openapi:export` lalu commit `docs/openapi.json`.
-6. **Web**: tambah hook di `apps/web/src/lib/queries.ts` memakai `api.v1....` + `unwrap()`. Tipe otomatis dari Eden; invalidate query key yang terdampak di `onSuccess`.
+6. **Web**: tambah key di `apps/web/src/lib/query/keys.ts`, `queryOptions` di `options.ts` (fetcher `unwrap(api.v1....)`, tipe diekspor dari `Awaited<ReturnType<...>>`), atau hook mutasi di `mutations.ts` (isi `meta.errorTitle`, invalidasi key yang terdampak di `onSettled`/`onSuccess`).
 7. Kalau aturan berubah (kode error, definisi angka, alur status): perbarui `docs/api-contract.md`.
 8. `bun run check`.

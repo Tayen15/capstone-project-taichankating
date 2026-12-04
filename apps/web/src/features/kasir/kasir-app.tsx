@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query'
 import { formatQueueNumber, formatRupiah } from '@taichan/shared'
 import { ShoppingCart } from 'lucide-react'
 import { useState } from 'react'
@@ -13,8 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { errorMessage } from '@/lib/api'
-import { useCreateOrder, useMenus } from '@/lib/queries'
+import { menuQueries, useCreateOrder } from '@/lib/query'
 import { buyerLink } from '@/lib/links'
 import {
   type Cart,
@@ -36,7 +36,7 @@ const initialForm: CheckoutForm = {
 }
 
 function Kasir() {
-  const menus = useMenus()
+  const menus = useQuery(menuQueries.list())
   const createOrder = useCreateOrder()
   const [cart, setCart] = useState<Cart>({})
   const [form, setForm] = useState<CheckoutForm>(initialForm)
@@ -74,8 +74,6 @@ function Kasir() {
           },
         })
       },
-      onError: (error) =>
-        toast.error('Gagal menyimpan pesanan', { description: errorMessage(error) }),
     })
   }
 

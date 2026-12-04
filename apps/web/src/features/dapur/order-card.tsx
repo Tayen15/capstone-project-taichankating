@@ -15,9 +15,8 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
-import { errorMessage } from '@/lib/api'
 import { buyerLink } from '@/lib/links'
-import { type Order, useRecordPayment, useUpdateChecklist, useUpdateStatus } from '@/lib/queries'
+import { type Order, useRecordPayment, useUpdateChecklist, useUpdateStatus } from '@/lib/query'
 import { cn } from '@/lib/utils'
 
 const NEXT: Partial<Record<OrderStatus, { to: OrderStatus; label: string; icon: typeof ChefHat }>> =
@@ -41,10 +40,8 @@ export function OrderCard({ order }: { order: Order }) {
   const updateChecklist = useUpdateChecklist()
   const next = NEXT[order.status]
   const busy = updateStatus.isPending || recordPayment.isPending
-  const onError = (error: unknown) => toast.error(errorMessage(error))
 
-  const changeStatus = (to: OrderStatus) =>
-    updateStatus.mutate({ id: order.id, status: to }, { onError })
+  const changeStatus = (to: OrderStatus) => updateStatus.mutate({ id: order.id, status: to })
 
   const cancel = () => {
     if (window.confirm(`Batalkan pesanan ${formatQueueNumber(order.queueNumber)}?`)) {
@@ -115,10 +112,7 @@ export function OrderCard({ order }: { order: Order }) {
                 checked={Boolean(order.takeawayChecklist?.[key])}
                 disabled={updateChecklist.isPending || order.status === 'selesai'}
                 onCheckedChange={(checked) =>
-                  updateChecklist.mutate(
-                    { id: order.id, patch: { [key]: checked === true } },
-                    { onError },
-                  )
+                  updateChecklist.mutate({ id: order.id, patch: { [key]: checked === true } })
                 }
               />
               {TAKEAWAY_CONDIMENT_LABEL[key]}
@@ -135,7 +129,7 @@ export function OrderCard({ order }: { order: Order }) {
                 size="sm"
                 variant="outline"
                 disabled={busy}
-                onClick={() => recordPayment.mutate({ id: order.id, method: 'tunai' }, { onError })}
+                onClick={() => recordPayment.mutate({ id: order.id, method: 'tunai' })}
               >
                 <Wallet /> Bayar tunai
               </Button>
@@ -143,7 +137,7 @@ export function OrderCard({ order }: { order: Order }) {
                 size="sm"
                 variant="outline"
                 disabled={busy}
-                onClick={() => recordPayment.mutate({ id: order.id, method: 'qris' }, { onError })}
+                onClick={() => recordPayment.mutate({ id: order.id, method: 'qris' })}
               >
                 <QrCode /> Bayar QRIS
               </Button>

@@ -2,17 +2,21 @@
  * T37 — Dasbor penjualan owner. Fokus omzet (masukan advisor mentoring 4 Des):
  * total & pertumbuhan, tren harian/mingguan, menu terlaris, jam & hari ramai, kanal.
  */
+import { useQuery } from '@tanstack/react-query'
 import {
   ORDER_SOURCE_LABEL,
   ORDER_TYPE_LABEL,
+  formatLongDate,
   formatRupiah,
   formatRupiahShort,
   formatShortDate,
 } from '@taichan/shared'
 import { CalendarDays, Download, Receipt, TrendingDown, TrendingUp, Wallet } from 'lucide-react'
+import type { ColumnDef } from '@tanstack/react-table'
 import { useState } from 'react'
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts'
 import { AppProviders } from '@/components/app/app-providers'
+import { DataTable } from '@/components/app/data-table'
 import { StatCard } from '@/components/app/stat-card'
 import { EmptyState, ErrorState, GridSkeleton } from '@/components/app/states'
 import { Button } from '@/components/ui/button'
@@ -21,17 +25,40 @@ import { ChartContainer, ChartTooltip, ChartTooltipContent } from '@/components/
 import { Input } from '@/components/ui/input'
 import { downloadCsv } from '@/lib/csv'
 import { addDays } from '@/lib/dates'
-import { type SalesSummary, useSalesSummary } from '@/lib/queries'
+import { type SalesSummary, reportQueries } from '@/lib/query'
 import { cn } from '@/lib/utils'
 
 const WEEKDAY = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min']
 
 type Preset = 7 | 30 | 'all' | 'custom'
 
+const dailyColumns: ColumnDef<SalesSummary['daily'][number]>[] = [
+  {
+    accessorKey: 'date',
+    header: 'Tanggal',
+    cell: ({ getValue }) => (
+      <span className="font-semibold">{formatLongDate(getValue<string>())}</span>
+    ),
+  },
+  { accessorKey: 'paidOrders', header: 'Pesanan', meta: { numeric: true } },
+  {
+    accessorKey: 'revenue',
+    header: 'Omzet',
+    meta: { numeric: true },
+    cell: ({ getValue }) => formatRupiah(getValue<number>()),
+  },
+  {
+    accessorKey: 'averageTransaction',
+    header: 'Rata-rata',
+    meta: { numeric: true },
+    cell: ({ getValue }) => formatRupiah(getValue<number>()),
+  },
+]
+
 function Dashboard() {
   const [preset, setPreset] = useState<Preset>(30)
   const [range, setRange] = useState<{ from?: string; to?: string }>({})
-  const summary = useSalesSummary(range.from, range.to)
+  const summary = useQuery(reportQueries.summary(range))
   const data = summary.data
 
   const applyPreset = (value: Preset) => {
@@ -215,6 +242,23 @@ function DashboardBody({ data }: { data: SalesSummary }) {
               />
             </AreaChart>
           </ChartContainer>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Rincian harian</CardTitle>
+          <CardDescription>Klik judul kolom untuk mengurutkan</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <DataTable
+            columns={dailyColumns}
+            data={data.daily}
+            getRowId={(row) => row.date}
+            initialSorting={[{ id: 'date', desc: true }]}
+            pageSize={10}
+            caption="Rincian penjualan harian"
+          />
         </CardContent>
       </Card>
 
