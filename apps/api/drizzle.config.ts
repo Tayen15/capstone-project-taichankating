@@ -6,7 +6,7 @@ export default defineConfig({
   out: './drizzle',
   casing: 'snake_case',
   dbCredentials: {
-    url: process.env.DATABASE_URL ?? 'postgres://taichan:taichan@localhost:5432/taichan',
+    url: process.env.DATABASE_URL ?? 'postgres://taichan@localhost:5432/taichan',
   },
   strict: true,
 })

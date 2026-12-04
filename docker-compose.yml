@@ -3,12 +3,14 @@
 services:
   db:
     image: postgres:17-alpine
+    # Hanya untuk dev lokal: tanpa password, dan port hanya bisa diakses dari mesin ini.
+    # Produksi memakai Postgres terkelola (Neon/Supabase) dengan kredensial dari env platform.
     environment:
       POSTGRES_USER: taichan
-      POSTGRES_PASSWORD: taichan
       POSTGRES_DB: taichan
+      POSTGRES_HOST_AUTH_METHOD: trust
     ports:
-      - '5432:5432'
+      - '127.0.0.1:5432:5432'
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -23,7 +25,7 @@ services:
       context: .
       dockerfile: apps/api/Dockerfile
     environment:
-      DATABASE_URL: postgres://taichan:taichan@db:5432/taichan
+      DATABASE_URL: postgres://taichan@db:5432/taichan
       CORS_ORIGINS: http://localhost:4321
       RUN_MIGRATIONS: 'true'
     ports:

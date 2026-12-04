@@ -13,3 +13,5 @@ select = ["E", "F", "I", "UP", "B"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# `pytest` langsung (tanpa `python -m`) juga bisa mengimpor paket `app`
+pythonpath = ["."]
