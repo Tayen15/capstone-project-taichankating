@@ -78,6 +78,7 @@ AI dan DS memakai Python; lihat [`ai/README.md`](ai/README.md) dan [`ds/README.m
 
 | Dokumen                                                    | Isi                                               |
 | ---------------------------------------------------------- | ------------------------------------------------- |
+| [`docs/alur.md`](docs/alur.md)                             | Peran DS, user flow, sequence diagram             |
 | [`docs/api-contract.md`](docs/api-contract.md)             | Kontrak lintas tim (Full-Stack, Gen AI, DS)       |
 | [`docs/demo-umkm.md`](docs/demo-umkm.md)                   | Skenario demo ke UMKM dan lembar feedback         |
 | [`ds/README.md`](ds/README.md)                             | Notebook analisis, akses data, sumber data        |
