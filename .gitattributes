@@ -1,0 +1,8 @@
+* text=auto eol=lf
+*.csv text eol=lf
+*.png binary
+*.jpg binary
+*.ipynb text eol=lf
+
+# Salinan asli dataset sumber: simpan byte apa adanya
+ds/data/raw/** -text

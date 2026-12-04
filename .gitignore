@@ -13,6 +13,7 @@ desktop.ini
 .env
 .env.local
 .env.*.local
+!.env.example
 *.pem
 *.key
 secrets/
@@ -30,6 +31,10 @@ build/
 coverage/
 .turbo/
 .cache/
+.astro/
+.vercel/
+*.tsbuildinfo
+.pglite/
 
 # Python / AI / Data Science
 __pycache__/
@@ -45,7 +50,11 @@ env/
 *.egg-info/
 
 # Large Datasets & Model Artifacts (track via DVC/LFS/cloud storage instead)
+# CSV kecil di ds/data dan ds/output sengaja di-commit (dipakai tim lain).
 *.csv
+!ds/data/**/*.csv
+!ds/output/*.csv
+!ai/data/**/*.csv
 *.parquet
 *.h5
 *.pt
