@@ -18,7 +18,7 @@ Aplikasi pencatatan pesanan, antrean, dan rekap penjualan untuk UMKM **Taichan K
 | Rafa Al Razzak (ketua) | Data Science           | [@rafaalrazzak](https://github.com/rafaalrazzak) |
 | Alfath                 | Data Science           |                                                  |
 | Irfan                  | Full-Stack (back-end)  |                                                  |
-| Aurakha                | Full-Stack (front-end) |                                                  |
+| Aurakha                | Full-Stack (front-end) | [@Aurakha](https://github.com/Aurakha)           |
 | Firtiansyah Okta       | Gen AI                 | [@Tayen15](https://github.com/Tayen15)           |
 | Anaqi                  | Gen AI                 |                                                  |
 
@@ -73,6 +73,17 @@ bun run dev            # API http://localhost:3000  ·  Web http://localhost:432
 | `bun run openapi:export`           | Perbarui `docs/openapi.json`                          |
 
 AI dan DS memakai Python; lihat [`ai/README.md`](ai/README.md) dan [`ds/README.md`](ds/README.md).
+
+## Dokumentasi
+
+| Dokumen                                                    | Isi                                               |
+| ---------------------------------------------------------- | ------------------------------------------------- |
+| [`docs/api-contract.md`](docs/api-contract.md)             | Kontrak lintas tim (Full-Stack, Gen AI, DS)       |
+| [`docs/demo-umkm.md`](docs/demo-umkm.md)                   | Skenario demo ke UMKM dan lembar feedback         |
+| [`ds/README.md`](ds/README.md)                             | Notebook analisis, akses data, sumber data        |
+| [`ds/data/DATA_DICTIONARY.md`](ds/data/DATA_DICTIONARY.md) | Kolom setiap CSV dan asumsi data sintetis         |
+| [`ai/README.md`](ai/README.md)                             | Layanan intent dan ekstraksi pesanan              |
+| [`AGENTS.md`](AGENTS.md)                                   | Aturan kode untuk anggota tim dan AI coding agent |
 
 ## Kontrak API
 

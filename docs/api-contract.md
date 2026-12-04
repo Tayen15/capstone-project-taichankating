@@ -1,6 +1,6 @@
 # Kontrak API — Full-Stack, Gen AI, DS (T15)
 
-Status: **draf untuk disepakati** Irfan (Full-Stack), Firtiansyah (Gen AI), Rafa (DS). Bagian _Layanan AI_ masih usulan; ubah lewat PR kalau tim Gen AI butuh bentuk lain.
+Status: **draf untuk disepakati** Irfan (Full-Stack), Firtiansyah (Gen AI), Rafa (DS). Bagian _Definisi angka_ dan _Data dari DS_ sudah final dari sisi DS. Bagian _Layanan AI_ masih usulan; ubah lewat PR kalau tim Gen AI butuh bentuk lain.
 
 Sumber kebenaran adalah kode. Spesifikasi mesin ada di [`openapi.json`](./openapi.json) (dibuat dari kode, dicek CI). Dokumen ini menjelaskan aturan yang tidak terlihat dari skema saja.
 
@@ -115,6 +115,24 @@ Dipakai sama persis oleh notebook DS (`ds/`), endpoint laporan, halaman Rekap, d
 | Pertumbuhan omzet   | (omzet periode − omzet periode sebelumnya yang sama panjang) ÷ omzet sebelumnya × 100; `null` kalau sebelumnya 0 |
 
 Belum bayar dan batal ditampilkan terpisah (`unpaidOrders`, `cancelledOrders`), tidak masuk omzet.
+
+## Data dari DS
+
+Bagian ini sudah final dari sisi DS. Selama aplikasi belum dipakai di warung, data penjualan adalah data sintetis dari `ds/generate_data.py`. Begitu ada transaksi nyata, sumber kebenaran pindah ke database lewat endpoint laporan; nama kolom dan definisi angka tetap sama.
+
+| File                               | Dipakai oleh                                 | Isi                                                                            |
+| ---------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------ |
+| `ds/data/menus.csv`                | Seed API, katalog awal Gen AI                | `menu_id`, `menu_name`, `category`, `price`, `is_active`                       |
+| `ds/data/orders.csv`               | Seed API                                     | Pesanan; sengaja berisi masalah data untuk latihan cleaning (lihat dictionary) |
+| `ds/data/order_details.csv`        | Seed API                                     | Item per pesanan                                                               |
+| `ds/data/payments.csv`             | Seed API                                     | Pembayaran lunas                                                               |
+| `ds/output/rekap_harian.csv`       | Test API, acuan Rekap (T36) dan Dasbor (T37) | `tanggal`, `pesanan`, `penjualan`, `rata_rata_transaksi`                       |
+| `ds/output/penjualan_per_menu.csv` | Test API                                     | Porsi dan penjualan per menu                                                   |
+| `ds/output/pesanan_per_jam.csv`    | Test API                                     | Rata-rata pesanan per jam                                                      |
+
+- Kolom lengkap: [`ds/data/DATA_DICTIONARY.md`](../ds/data/DATA_DICTIONARY.md). Mengubah nama kolom = perubahan kontrak.
+- Tim Gen AI mengambil daftar menu dari `GET /v1/menus` saat runtime. `menus.csv` hanya untuk melatih atau menguji model tanpa API.
+- Usulan: dataset chat berlabel intent (T24) dan FAQ disimpan di `ai/data/`, dengan label intent sesuai daftar di bagian _Layanan AI_. Tim Gen AI yang memutuskan.
 
 ## Bot Telegram / WhatsApp (T35)
 
