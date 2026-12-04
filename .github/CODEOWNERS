@@ -6,8 +6,8 @@
 
 # Full-Stack (Irfan, Aurakha): tambahkan username
 # /apps/api/            @username-irfan
-# /apps/web/            @username-aurakha
-# /packages/shared/     @username-irfan @username-aurakha
+/apps/web/              @Aurakha
+# /packages/shared/     @username-irfan @Aurakha
 
 # Gen AI
 /ai/                    @Tayen15
