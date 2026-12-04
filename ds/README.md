@@ -39,7 +39,7 @@ jupyter notebook analisis_penjualan_taichan_kating.ipynb
 
 ## Akses data untuk tim lain
 
-Semua CSV bisa langsung dibaca lewat URL di bawah, tanpa clone repo. URL mengarah ke branch `dev`, jadi aktif setelah PR DS di-merge.
+Repo ini public, jadi semua CSV bisa langsung dibaca lewat URL di bawah tanpa clone dan tanpa login. URL mengarah ke branch `dev`. Untuk angka yang selalu terbaru dari aplikasi, pakai endpoint laporan API (`GET /v1/reports/daily`, `GET /v1/reports/summary`, lihat `docs/api-contract.md`).
 
 | File | Isi | URL |
 |---|---|---|
