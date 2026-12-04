@@ -1,8 +1,8 @@
-# Data Dictionary: Data Pesanan Dummy Taichan Kating
+# Data Dictionary: Data Pesanan Taichan Kating
 
-**Status: DUMMY.** Yang diambil dari sumber nyata hanya menu, harga, jam buka, tanggal soft opening, dan jenis kanal penjualan. Daftar sumber lengkapnya ada di `../README.md`. Sisanya dibuat oleh `generate_dummy_data.py` (seed 2026) dengan asumsi yang ditulis di bawah. Ganti asumsinya kalau data primer dari UMKM sudah ada (T56).
+**Status: data sintetis berbasis transaksi asli.** Taichan Kating belum punya catatan transaksi digital, dan advisor menyarankan memakai data sintetis untuk MVP. Data disusun oleh `../prepare_data.py` (seed 2026) dari struk kasir asli UMKM F&B lain (Mendeley, CC BY 4.0, lihat `raw/mendeley/SOURCE.md`), lalu menu dan harganya diganti menu Taichan Kating. Daftar sumber lengkap ada di `../README.md`.
 
-Struktur tabel mengikuti ERD back-end (`ERD_taichankating.png`, Drive folder 03 - Data & AI), jadi hasil analisis bisa langsung dipakai tim Full-Stack. Dua perbedaan dengan ERD: kolom `order_type` ditambahkan (belum ada di ERD), dan `costumer_name` di ERD ditulis `customer_name`.
+Struktur tabel mengikuti ERD back-end (`ERD_taichankating.png`, Drive folder 03 - Data & AI). Dua perbedaan dengan ERD: kolom `order_type` ditambahkan, dan `costumer_name` di ERD ditulis `customer_name`. Skema database aplikasi (`apps/api/src/db/schema.ts`) memakai nama yang sama; seed database membaca file ini langsung (`bun run db:seed`).
 
 ## menus.csv
 
@@ -22,7 +22,7 @@ Struktur tabel mengikuti ERD back-end (`ERD_taichankating.png`, Drive folder 03 
 | customer_name | string | Nama samaran `Pelanggan 001`–`899`. Ada yang kosong (disengaja). |
 | order_source | string | `kasir` atau `whatsapp`. Ada penulisan tidak seragam (`Kasir`, `WA`) yang disengaja. |
 | order_type | string | `makan_di_tempat`, `bungkus`, `pickup_gojek` (tambahan, belum ada di ERD) |
-| order_date | datetime | Waktu pesanan masuk, 18.00–23.59 WIB |
+| order_date | datetime | Waktu pesanan masuk, 18.00–23.59 WIB, tanpa zona waktu |
 | total_price | int | Total pesanan (Rp) = jumlah `subtotal` di order_details |
 | status | string | `selesai` atau `dibatalkan` |
 
@@ -48,21 +48,24 @@ Struktur tabel mengikuti ERD back-end (`ERD_taichankating.png`, Drive folder 03 
 | status | string | `lunas` |
 | paid_at | datetime | Waktu bayar |
 
-## Asumsi pembuatan data
+## Asal tiap bagian data
 
-| Hal | Asumsi |
-|---|---|
-| Periode | 5 Okt (soft opening) – 30 Nov 2026 |
-| Volume | Rata-rata ±32 pesanan/hari, Jumat–Minggu ×1,35, minggu pertama ×0,6 |
-| Lonjakan viral | 24–26 Okt ×1,8, porsi Taichan Crispy naik (contoh, tanggal asli tidak diketahui) |
-| Jam ramai | Puncak 19.00–21.00 |
-| Kanal | Kasir 70% (makan di tempat 55%, bungkus 15%), WhatsApp 30% (makan di tempat 10%, pickup Gojek 20%) |
-| Pembayaran | Tunai 60%, QRIS 40% |
-| Batal | 3% |
-| Masalah data | ±0,6% pesanan dobel, ±4% nama kosong, ±5% kanal ditulis tidak seragam |
+| Hal | Asal | Hasil di data |
+|---|---|---|
+| Periode | Soft opening 5 Okt 2026 (Instagram); struk sumber 2 Jun–28 Jul 2025 digeser ke 5 Okt–30 Nov 2026 (sama-sama mulai hari Senin) | 57 hari |
+| Waktu dan volume pesanan | Data sumber, outlet `SHOP001`, jam 17.00–22.59 digeser +1 jam | 3.678 pesanan unik, ±62 pesanan selesai/hari |
+| Jumlah porsi sate dan pilihan menu murah vs mahal | Data sumber (item ≥ Rp23.000 → sate Rp23.000) | `order_details.csv` |
+| Metode bayar | Data sumber (Cash → tunai, BCA/GoFood → qris) | QRIS ±82%, tunai ±18% |
+| Pesanan batal | Data sumber (struk Rp0) | ±3,4% |
+| Pickup Gojek | Data sumber (pembayaran GoFood) | bagian dari kanal WhatsApp |
+| Minuman dan pelengkap | **Asumsi**: tiap porsi sate 65% tambah minuman, 55% tambah pelengkap | `order_details.csv` |
+| Kanal pesanan | **Asumsi** dari wawancara PIC | kasir makan di tempat ±56%, kasir bungkus ±15%, WA makan di tempat ±10%, WA pickup Gojek ±19% |
+| Masalah data (untuk latihan cleaning) | Disimulasikan | 22 baris dobel, 162 nama kosong, ±5% kanal ditulis tidak seragam |
+
+Angka di kolom *Hasil* dihitung dari CSV saat ini (setelah buang baris dobel).
 
 ## Keterbatasan
 
-- Pola jam, volume, dan proporsi kanal adalah asumsi, bukan hasil pengamatan. Temuan analisis menggambarkan asumsi ini, bukan kondisi nyata Taichan Kating.
+- Data sumber berasal dari kedai kopi, bukan warung sate. Pola waktu dan volume nyata untuk UMKM F&B di Indonesia, tetapi belum tentu sama dengan Taichan Kating.
+- Porsi minuman, pelengkap, dan kanal masih asumsi, jadi kesimpulan untuk bagian itu belum boleh dipakai sebagai temuan.
 - Nama pelanggan samaran, tidak ada data pribadi.
-- Pembanding publik di notebook (*Restaurant Sales report*, Kaggle, Apache 2.0) berasal dari warung makan di India, jadi hanya dipakai sebagai pembanding pola, bukan sumber data.
