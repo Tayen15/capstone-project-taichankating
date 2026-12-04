@@ -1,6 +1,6 @@
 # Data Dictionary: Data Pesanan Taichan Kating
 
-**Status: data sintetis berbasis transaksi asli.** Taichan Kating belum punya catatan transaksi digital, dan advisor menyarankan memakai data sintetis untuk MVP. Data disusun oleh `../prepare_data.py` (seed 2026) dari struk kasir asli UMKM F&B lain (Mendeley, CC BY 4.0, lihat `raw/mendeley/SOURCE.md`), lalu menu dan harganya diganti menu Taichan Kating. Daftar sumber lengkap ada di `../README.md`.
+**Status: data sintetis.** Taichan Kating belum punya catatan transaksi digital, dan advisor menyarankan memakai data sintetis untuk MVP. Semua transaksi dibuat oleh `../generate_data.py` (seed 2026) dengan menu dan harga Taichan Kating; tidak ada data pihak lain. Daftar sumber lengkap ada di `../README.md`.
 
 Struktur tabel mengikuti ERD back-end (`ERD_taichankating.png`, Drive folder 03 - Data & AI). Dua perbedaan dengan ERD: kolom `order_type` ditambahkan, dan `costumer_name` di ERD ditulis `customer_name`. Skema database aplikasi (`apps/api/src/db/schema.ts`) memakai nama yang sama; seed database membaca file ini langsung (`bun run db:seed`).
 
@@ -52,20 +52,21 @@ Struktur tabel mengikuti ERD back-end (`ERD_taichankating.png`, Drive folder 03 
 
 | Hal | Asal | Hasil di data |
 |---|---|---|
-| Periode | Soft opening 5 Okt 2026 (Instagram); struk sumber 2 Jun–28 Jul 2025 digeser ke 5 Okt–30 Nov 2026 (sama-sama mulai hari Senin) | 57 hari |
-| Waktu dan volume pesanan | Data sumber, outlet `SHOP001`, jam 17.00–22.59 digeser +1 jam | 3.678 pesanan unik, ±62 pesanan selesai/hari |
-| Jumlah porsi sate dan pilihan menu murah vs mahal | Data sumber (item ≥ Rp23.000 → sate Rp23.000) | `order_details.csv` |
-| Metode bayar | Data sumber (Cash → tunai, BCA/GoFood → qris) | QRIS ±82%, tunai ±18% |
-| Pesanan batal | Data sumber (struk Rp0) | ±3,4% |
-| Pickup Gojek | Data sumber (pembayaran GoFood) | bagian dari kanal WhatsApp |
-| Minuman dan pelengkap | **Asumsi**: tiap porsi sate 65% tambah minuman, 55% tambah pelengkap | `order_details.csv` |
-| Kanal pesanan | **Asumsi** dari wawancara PIC | kasir makan di tempat ±56%, kasir bungkus ±15%, WA makan di tempat ±10%, WA pickup Gojek ±19% |
-| Masalah data (untuk latihan cleaning) | Disimulasikan | 22 baris dobel, 162 nama kosong, ±5% kanal ditulis tidak seragam |
+| Periode | Soft opening 5 Okt 2026 (Instagram) sampai 30 Nov 2026 | 57 hari |
+| Jam pesanan | Jam buka 18.00–23.59 (Instagram); bobot per jam **asumsi**, puncak 19.00–21.59 | ±9–10 pesanan/jam di 19.00–20.59 |
+| Volume harian | **Asumsi**: dasar 32 pesanan/hari, Jumat–Minggu ×1,35, minggu pertama ×0,6, tumbuh 3%/minggu, viral 24–26 Okt ×1,8 | 2.288 pesanan unik, ±39 pesanan selesai/hari |
+| Pilihan sate | **Asumsi** bobot popularitas per menu; saat viral Taichan Crispy ×2,2 | Crispy 25%, Original 22% dari pendapatan |
+| Jumlah porsi sate | **Asumsi**: 1 porsi 62%, 2 porsi 30%, 3 porsi 8% | rata-rata 1,47 porsi/pesanan |
+| Minuman dan pelengkap | **Asumsi**: tiap porsi sate 65% tambah minuman, 55% tambah pelengkap; mozzarella 15% untuk sate Rp23.000 | 76% pesanan ada minuman, 66% ada pelengkap |
+| Kanal pesanan | Jenis kanal dari wawancara PIC; porsinya **asumsi** | kasir makan di tempat ±56%, kasir bungkus ±14%, WA makan di tempat ±9%, WA pickup Gojek ±20% |
+| Metode bayar | **Asumsi** | tunai ±60%, QRIS ±40% |
+| Pesanan batal | **Asumsi** 3% | ±3,5% |
+| Masalah data (untuk latihan cleaning) | Disimulasikan | 14 baris dobel, 79 nama kosong, ±5% kanal ditulis tidak seragam |
 
 Angka di kolom *Hasil* dihitung dari CSV saat ini (setelah buang baris dobel).
 
 ## Keterbatasan
 
-- Data sumber berasal dari kedai kopi, bukan warung sate. Pola waktu dan volume nyata untuk UMKM F&B di Indonesia, tetapi belum tentu sama dengan Taichan Kating.
-- Porsi minuman, pelengkap, dan kanal masih asumsi, jadi kesimpulan untuk bagian itu belum boleh dipakai sebagai temuan.
+- Semua pola transaksi adalah asumsi tim, jadi kesimpulan dari data ini belum boleh dipakai sebagai temuan tentang warung.
+- Parameter asumsi ada di bagian `ASUMSI` `../generate_data.py`; ubah di sana lalu jalankan ulang skrip dan notebook.
 - Nama pelanggan samaran, tidak ada data pribadi.

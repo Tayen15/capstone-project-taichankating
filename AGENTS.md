@@ -70,7 +70,7 @@ Test API memakai PGlite (Postgres in-process), jadi tidak butuh Docker. Python: 
 
 - AI: skema Pydantic di `ai/app/schemas.py` harus sesuai `docs/api-contract.md`. JSON camelCase.
 - Playbook Asah: model utama dilatih tim dari data DS; **jangan** pakai model siap pakai atau API ChatGPT/LLM pihak ketiga sebagai model utama.
-- DS: `ds/data/*.csv` dibuat oleh `ds/prepare_data.py`; jangan edit manual. Ubah skrip → jalankan ulang skrip + notebook → `bun run test`.
+- DS: `ds/data/*.csv` dibuat oleh `ds/generate_data.py` (sintetis); jangan edit manual. Ubah skrip → jalankan ulang skrip + notebook → `bun run test`.
 
 ## Kontrak
 

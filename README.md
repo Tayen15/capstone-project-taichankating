@@ -114,4 +114,4 @@ Semua bisa di free tier. Urutan: database → API → web → AI.
 
 ## Sumber data
 
-Data penjualan di `ds/data` adalah data sintetis (saran advisor untuk MVP) yang disusun dari transaksi asli UMKM F&B lain (Mendeley Data, CC BY 4.0) dengan menu dan harga Taichan Kating. Rincian: [`ds/README.md`](ds/README.md).
+Data penjualan di `ds/data` adalah data sintetis (saran advisor untuk MVP) yang dibuat oleh `ds/generate_data.py` dengan menu dan harga Taichan Kating; pola transaksinya asumsi tim. Rincian: [`ds/README.md`](ds/README.md).
