@@ -39,7 +39,7 @@ jupyter notebook analisis_penjualan_taichan_kating.ipynb
 
 ## Akses data untuk tim lain
 
-Semua CSV bisa langsung dibaca lewat URL di bawah, tanpa clone repo. URL mengarah ke branch `dev`, jadi aktif setelah PR DS di-merge.
+Repo ini public, jadi semua CSV bisa langsung dibaca lewat URL di bawah tanpa clone dan tanpa login. URL mengarah ke branch `dev`. Untuk angka yang selalu terbaru dari aplikasi, pakai endpoint laporan API (`GET /v1/reports/daily`, `GET /v1/reports/summary`, lihat `docs/api-contract.md`).
 
 | File | Isi | URL |
 |---|---|---|
@@ -93,7 +93,25 @@ Taichan Kating belum punya catatan transaksi digital, jadi data pesanan disusun 
 | Jenis pesanan (makan di tempat / bungkus / pickup) | Project Plan A26-CS110 dan brief task T22 | Kolom `order_type` (belum ada di ERD) |
 | Porsi kanal, peluang menambah minuman dan pelengkap | **Asumsi tim**, belum dari pengamatan | Parameter di `prepare_data.py` |
 
-Kalau data primer dari UMKM sudah didapat (task T56), ganti CSV di `data/`, lalu jalankan ulang notebook.
+Advisor (sesi mentoring) menyarankan data sintetis untuk MVP, jadi data ini dipakai sampai ada catatan transaksi nyata dari aplikasi. Begitu aplikasi kasir dipakai, data nyata bisa diambil dari API (`GET /v1/reports/daily`, `GET /v1/reports/summary`) atau langsung dari database.
+
+## Sinkron dengan aplikasi
+
+Angka di `output/` dan angka di halaman Rekap (T36) dan Dasbor (T37) dihitung dengan definisi yang sama:
+
+- pesanan dihitung = status bukan `dibatalkan` dan sudah `lunas`
+- penjualan (omzet) = jumlah `total_price` pesanan yang dihitung
+- rata-rata transaksi = penjualan ÷ pesanan
+
+Test API (`apps/api/test/reports.test.ts`) mengisi database dari CSV di `data/`, lalu memastikan hasil endpoint laporan sama persis dengan `output/rekap_harian.csv`, `penjualan_per_menu.csv`, dan `pesanan_per_jam.csv`. Kalau `prepare_data.py` atau notebook diubah, jalankan ulang keduanya lalu `bun run test` dari root repo. Definisi lengkap: [`docs/api-contract.md`](../docs/api-contract.md#definisi-angka).
+
+Mengulang data dari awal:
+
+```bash
+cd ds
+python prepare_data.py
+jupyter nbconvert --to notebook --execute --inplace analisis_penjualan_taichan_kating.ipynb
+```
 
 ## Keterbatasan
 

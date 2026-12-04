@@ -1,0 +1,17 @@
+---
+// Halaman publik pembeli: /antrean?order=<id pesanan>
+import { Flame } from 'lucide-react'
+import BuyerTracker from '@/features/pembeli/buyer-tracker'
+import BaseLayout from '@/layouts/BaseLayout.astro'
+---
+
+<BaseLayout title="Cek antrean">
+  <header class="bg-charcoal py-4 text-center text-charcoal-foreground">
+    <span class="inline-flex items-center gap-2 font-display font-bold">
+      <Flame className="size-5 fill-primary text-primary" /> Taichan Kating
+    </span>
+  </header>
+  <main class="mx-auto max-w-md px-4 py-6">
+    <BuyerTracker client:load />
+  </main>
+</BaseLayout>

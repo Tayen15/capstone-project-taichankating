@@ -1,0 +1,8 @@
+---
+import DailyRecap from '@/features/rekap/daily-recap'
+import StaffLayout from '@/layouts/StaffLayout.astro'
+---
+
+<StaffLayout title="Rekap harian">
+  <DailyRecap client:load />
+</StaffLayout>

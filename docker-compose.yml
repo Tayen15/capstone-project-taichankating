@@ -1,0 +1,57 @@
+# Lokal: `bun run db:up` cukup untuk Postgres.
+# Full stack (mirip produksi): `docker compose --profile full up --build`
+services:
+  db:
+    image: postgres:17-alpine
+    # Hanya untuk dev lokal: tanpa password, dan port hanya bisa diakses dari mesin ini.
+    # Produksi memakai Postgres terkelola (Neon/Supabase) dengan kredensial dari env platform.
+    environment:
+      POSTGRES_USER: taichan
+      POSTGRES_DB: taichan
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - '127.0.0.1:5432:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U taichan -d taichan']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    profiles: [full]
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment:
+      DATABASE_URL: postgres://taichan@db:5432/taichan
+      CORS_ORIGINS: http://localhost:4321
+      RUN_MIGRATIONS: 'true'
+    ports:
+      - '3000:3000'
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    profiles: [full]
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        PUBLIC_API_URL: http://localhost:3000
+    ports:
+      - '4321:4321'
+    depends_on:
+      - api
+
+  ai:
+    profiles: [full]
+    build:
+      context: ai
+    ports:
+      - '8000:8000'
+
+volumes:
+  pgdata:

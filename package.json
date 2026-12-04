@@ -1,0 +1,34 @@
+{
+  "name": "taichan-kating",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "type": "module",
+  "scripts": {
+    "dev": "bun run --parallel dev:api dev:web",
+    "dev:api": "bun run --filter @taichan/api dev",
+    "dev:web": "bun run --filter @taichan/web dev",
+    "build": "bun run --filter '*' build",
+    "typecheck": "bun run --filter '*' typecheck",
+    "test": "bun run --filter '*' test",
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix",
+    "fmt": "oxfmt",
+    "fmt:check": "oxfmt --check",
+    "check": "bun run fmt:check && bun run lint && bun run typecheck && bun run test",
+    "db:up": "docker compose up -d db",
+    "db:down": "docker compose down",
+    "db:generate": "bun run --filter @taichan/api db:generate",
+    "db:migrate": "bun run --filter @taichan/api db:migrate",
+    "db:seed": "bun run --filter @taichan/api db:seed",
+    "openapi:export": "bun run --filter @taichan/api openapi:export"
+  },
+  "devDependencies": {
+    "oxfmt": "^0.81.0",
+    "oxlint": "^1.96.0",
+    "typescript": "^6.0.3"
+  },
+  "packageManager": "bun@1.4.4"
+}

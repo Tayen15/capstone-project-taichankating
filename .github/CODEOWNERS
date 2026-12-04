@@ -1,17 +1,20 @@
-# Code Owners — otomatis assign reviewer sesuai folder yang diubah
-# Ganti @username dengan GitHub username anggota tim lalu hapus tanda '#' di awal baris
+# Code Owners: reviewer otomatis sesuai folder yang diubah.
+# Lengkapi username yang masih kosong (lihat tabel Tim di README.md).
 
-# Default owner untuk seluruh repo
-# * @lead-username
+# Default
+*                       @rafaalrazzak
 
-# Frontend (FE)
-# /frontend/ @fe-member-1 @fe-member-2
+# Full-Stack (Irfan, Aurakha): tambahkan username
+# /apps/api/            @username-irfan
+# /apps/web/            @username-aurakha
+# /packages/shared/     @username-irfan @username-aurakha
 
-# Backend (BE)
-# /backend/ @be-member-1 @be-member-2
+# Gen AI
+/ai/                    @Tayen15
 
-# AI Engineer (AI)
-# /ai/ @ai-member-1
+# Data Science
+/ds/                    @rafaalrazzak
 
-# Data Science (DS)
-# /ds/ @ds-member-1
+# Kontrak lintas tim: wajib dilihat Full-Stack, Gen AI, DS
+/docs/api-contract.md   @rafaalrazzak @Tayen15
+/docs/openapi.json      @rafaalrazzak @Tayen15
