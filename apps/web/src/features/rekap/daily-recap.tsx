@@ -9,7 +9,9 @@ import {
   ORDER_TYPE_LABEL,
   PAYMENT_METHOD_LABEL,
   formatLongDate,
+  formatQueueNumber,
   formatRupiah,
+  formatTime,
   toBusinessDate,
 } from '@taichan/shared'
 import { Ban, Clock, Download, Receipt, Wallet } from 'lucide-react'
@@ -20,12 +22,14 @@ import { AppProviders } from '@/components/app/app-providers'
 import { DataTable } from '@/components/app/data-table'
 import { StatCard } from '@/components/app/stat-card'
 import { EmptyState, ErrorState, GridSkeleton } from '@/components/app/states'
+import { OrderStatusBadge, PaymentBadge } from '@/components/app/status-badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from '@/components/ui/chart'
 import { Input } from '@/components/ui/input'
+import { Skeleton } from '@/components/ui/skeleton'
 import { downloadCsv } from '@/lib/csv'
-import { type DailyReport, reportQueries } from '@/lib/query'
+import { type DailyReport, type Order, orderQueries, reportQueries } from '@/lib/query'
 import { addDays } from '@/lib/dates'
 
 function Breakdown({
@@ -105,6 +109,80 @@ const menuColumns: ColumnDef<MenuRow>[] = [
   },
 ]
 
+const orderColumns: ColumnDef<Order>[] = [
+  {
+    accessorKey: 'queueNumber',
+    header: 'No.',
+    meta: { numeric: true },
+    cell: ({ getValue }) => formatQueueNumber(getValue<number>()),
+  },
+  {
+    accessorKey: 'createdAt',
+    header: 'Jam',
+    meta: { className: 'font-mono tabular' },
+    cell: ({ getValue }) => formatTime(getValue<string>()),
+  },
+  {
+    accessorKey: 'customerName',
+    header: 'Pembeli',
+    cell: ({ row }) => (
+      <div className="flex flex-col">
+        <span className="font-semibold">{row.original.customerName ?? 'Tanpa nama'}</span>
+        <span className="text-xs text-muted-foreground">
+          {ORDER_TYPE_LABEL[row.original.type]} · {ORDER_SOURCE_LABEL[row.original.source]}
+        </span>
+      </div>
+    ),
+  },
+  {
+    accessorKey: 'status',
+    header: 'Status',
+    cell: ({ row }) => <OrderStatusBadge status={row.original.status} />,
+  },
+  {
+    accessorKey: 'paymentStatus',
+    header: 'Bayar',
+    cell: ({ row }) => (
+      <PaymentBadge status={row.original.paymentStatus} method={row.original.payment?.method} />
+    ),
+  },
+  {
+    accessorKey: 'totalPrice',
+    header: 'Total',
+    meta: { numeric: true },
+    cell: ({ getValue }) => formatRupiah(getValue<number>()),
+  },
+]
+
+function OrderHistory({ date }: { date: string }) {
+  const orders = useQuery(orderQueries.list({ date }))
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Riwayat transaksi</CardTitle>
+        <CardDescription>Semua pesanan di tanggal ini, termasuk yang belum bayar</CardDescription>
+      </CardHeader>
+      <CardContent>
+        {orders.isPending ? (
+          <Skeleton className="h-40" />
+        ) : orders.isError ? (
+          <ErrorState error={orders.error} onRetry={() => orders.refetch()} />
+        ) : (
+          <DataTable
+            columns={orderColumns}
+            data={orders.data}
+            getRowId={(row) => row.id}
+            initialSorting={[{ id: 'queueNumber', desc: true }]}
+            pageSize={10}
+            emptyMessage="Belum ada pesanan di tanggal ini."
+            caption="Riwayat transaksi"
+          />
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
 function exportRecap(report: DailyReport) {
   downloadCsv(
     `rekap-${report.date}.csv`,
@@ -171,6 +249,8 @@ function Recap() {
       ) : (
         <RecapBody report={report.data} />
       )}
+
+      <OrderHistory date={date} />
     </div>
   )
 }

@@ -26,10 +26,11 @@ const NEXT: Partial<Record<OrderStatus, { to: OrderStatus; label: string; icon: 
     siap: { to: 'selesai', label: 'Sudah diambil', icon: CircleCheck },
   }
 
+/** Border kiri per status; yang sedang dikerjakan / siap diambil diberi ring agar menonjol saat ramai. */
 const accent: Record<OrderStatus, string> = {
   antre: 'border-l-status-antre',
-  diproses: 'border-l-status-diproses',
-  siap: 'border-l-status-siap',
+  diproses: 'border-l-status-diproses ring-2 ring-status-diproses/30',
+  siap: 'border-l-status-siap ring-2 ring-status-siap/40',
   selesai: 'border-l-status-selesai',
   dibatalkan: 'border-l-status-dibatalkan',
 }
