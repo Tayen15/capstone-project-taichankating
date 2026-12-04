@@ -1,74 +1,117 @@
-# Capstone Project — Dicoding Asah
+# Taichan Kating — Capstone Dicoding Asah A26-CS110
 
-> Repository monorepo untuk Capstone Project program **Dicoding Asah**.
+Aplikasi pencatatan pesanan, antrean, dan rekap penjualan untuk UMKM **Taichan Kating** (Dramaga, Bogor). Menggantikan catatan manual: kasir mencatat pesanan, dapur melihat antrean FIFO, pembeli memantau nomor antrean dari HP, owner melihat rekap harian dan dasbor omzet.
 
-## Struktur Monorepo
+| Halaman               | Untuk     | Isi                                                                           |
+| --------------------- | --------- | ----------------------------------------------------------------------------- |
+| `/kasir`              | Kasir     | Pilih menu, level pedas, jenis pesanan, bayar QRIS/tunai, dapat nomor antrean |
+| `/dapur`              | Dapur     | Antrean FIFO, ubah status, catat bayar, checklist bumbu bungkus               |
+| `/antrean?order=<id>` | Pembeli   | Nomor antrean, posisi, status real-time                                       |
+| `/layar`              | TV warung | Nomor yang sedang dibuat dan siap diambil                                     |
+| `/rekap`              | Owner     | Rekap harian: omzet, pesanan, rata-rata transaksi, per menu, per jam (T36)    |
+| `/dasbor`             | Owner     | Tren omzet, pertumbuhan, menu terlaris, jam & hari ramai, kanal (T37)         |
+
+## Tim
+
+| Nama                   | Peran                  | GitHub                                           |
+| ---------------------- | ---------------------- | ------------------------------------------------ |
+| Rafa Al Razzak (ketua) | Data Science           | [@rafaalrazzak](https://github.com/rafaalrazzak) |
+| Alfath                 | Data Science           |                                                  |
+| Irfan                  | Full-Stack (back-end)  |                                                  |
+| Aurakha                | Full-Stack (front-end) |                                                  |
+| Firtiansyah Okta       | Gen AI                 | [@Tayen15](https://github.com/Tayen15)           |
+| Anaqi                  | Gen AI                 |                                                  |
+
+<!-- Lengkapi username GitHub yang masih kosong, juga di .github/CODEOWNERS -->
+
+## Stack
+
+| Bagian               | Teknologi                                                                                        |
+| -------------------- | ------------------------------------------------------------------------------------------------ |
+| Monorepo             | Bun workspaces, TypeScript 6 strict, oxlint, oxfmt                                               |
+| API (`apps/api`)     | Elysia, Drizzle ORM, PostgreSQL 17, OpenAPI (`/openapi`)                                         |
+| Web (`apps/web`)     | Astro (static) + React islands, Tailwind CSS v4, komponen shadcn/radix, TanStack Query, Recharts |
+| FE ↔ BE              | Eden Treaty: tipe request/response diambil langsung dari kode API, tanpa generate                |
+| Gen AI (`ai/`)       | FastAPI, Pydantic                                                                                |
+| Data Science (`ds/`) | Python, pandas, Jupyter                                                                          |
 
 ```text
-.
-├── frontend/          # Frontend web/mobile application (FE)
-├── backend/           # Backend API & services (BE)
-├── ai/                # AI / Machine Learning models & inference (AI)
-├── ds/                # Data Science, EDA, notebooks & pipelines (DS)
-├── .github/
-│   ├── CODEOWNERS
-│   └── PULL_REQUEST_TEMPLATE.md
-├── .gitignore
-└── README.md
+apps/api          REST API + skema DB + migrasi
+apps/web          Front-end
+packages/shared   Enum domain, label, format rupiah/tanggal (dipakai api & web)
+ai/               Layanan intent & ekstraksi pesanan untuk bot
+ds/               Data sintetis, notebook analisis, output rekap
+docs/             Kontrak API lintas tim + openapi.json
 ```
 
-## Anggota Tim
+## Menjalankan lokal
 
-| Nama | Role | GitHub |
-| :--- | :--- | :--- |
-| _Isi nama anggota_ | Frontend (FE) | `@username` |
-| _Isi nama anggota_ | Backend (BE) | `@username` |
-| _Isi nama anggota_ | AI Engineer (AI) | `@username` |
-| _Isi nama anggota_ | Data Scientist (DS) | `@username` |
+Butuh [Bun](https://bun.sh) ≥ 1.4 dan Docker (untuk Postgres).
 
-## Branching Strategy
+```bash
+bun install
+cp .env.example .env
+bun run db:up          # Postgres di localhost:5432
+bun run db:migrate     # buat tabel
+bun run db:seed        # 13 menu + 57 hari data sintetis dari ds/data
+bun run dev            # API http://localhost:3000  ·  Web http://localhost:4321
+```
 
-| Branch | Fungsi | Aturan |
-| :--- | :--- | :--- |
-| `main` | Branch stabil / siap rilis (production) | Hanya menerima merge lewat PR dari `dev` setelah review |
-| `dev` | Branch integrasi utama pengembangan | Semua PR fitur/perbaikan diarahkan ke `dev` |
-| `feat/<scope>-<nama>` | Pengembangan fitur baru (contoh: `feat/fe-login`, `feat/be-auth`) | Branch dari `dev`, PR kembali ke `dev` |
-| `fix/<scope>-<nama>` | Perbaikan bug (contoh: `fix/ai-inference`) | Branch dari `dev`, PR kembali ke `dev` |
-| `docs/<nama>` | Pembaruan dokumentasi | Branch dari `dev`, PR kembali ke `dev` |
+- Dokumentasi API interaktif: http://localhost:3000/openapi
+- Semua dalam Docker (mirip produksi): `docker compose --profile full up --build`
+- Hanya menu tanpa data penjualan: `bun run --filter @taichan/api db:seed -- --menus-only`
 
-## Alur Kerja (Git & PR Review)
+## Perintah
 
-1. Pastikan lokal selalu sinkron dengan `dev`:
-   ```bash
-   git checkout dev
-   git pull origin dev
-   ```
-2. Buat branch baru sesuai tugas:
-   ```bash
-   git checkout -b feat/fe-halaman-utama
-   ```
-3. Lakukan commit dengan format jelas (Conventional Commits):
-   ```bash
-   git commit -m "feat(fe): add landing page layout"
-   ```
-4. Push branch ke remote dan buat **Pull Request** ke `dev`:
-   ```bash
-   git push -u origin feat/fe-halaman-utama
-   ```
-5. Isi template PR dan minta minimal **1 reviewer** dari anggota tim sebelum merge.
-6. Dilarang push langsung (`direct push`) ke `main` dan `dev`.
+| Perintah                           | Fungsi                                                |
+| ---------------------------------- | ----------------------------------------------------- |
+| `bun run check`                    | Format, lint, typecheck, test. Jalankan sebelum push. |
+| `bun run fmt` · `bun run lint:fix` | Rapikan format / perbaiki lint                        |
+| `bun run test`                     | Test API (PGlite, tanpa Docker), shared, web          |
+| `bun run build`                    | Build API dan web                                     |
+| `bun run db:generate`              | Buat migrasi setelah ubah `apps/api/src/db/schema.ts` |
+| `bun run openapi:export`           | Perbarui `docs/openapi.json`                          |
 
-## Setup Awal Repository (Admin)
+AI dan DS memakai Python; lihat [`ai/README.md`](ai/README.md) dan [`ds/README.md`](ds/README.md).
 
-- [ ] Buat repository di GitHub dan hubungkan remote:
-  ```bash
-  git remote add origin <URL_REPO_GITHUB>
-  git push -u origin main
-  git push -u origin dev
-  ```
-- [ ] Undang semua anggota di **Settings → Collaborators → Add people** (role: Write/Maintain).
-- [ ] Aktifkan **Branch Protection Rules** untuk `main` dan `dev` di **Settings → Branches**:
-  - Centang **Require a pull request before merging**
-  - Centang **Require approvals** (minimal 1 approval)
-  - Centang **Require review from Code Owners** (opsional setelah `.github/CODEOWNERS` diisi)
-- [ ] Lengkapi tabel **Anggota Tim** di atas dan username di `.github/CODEOWNERS`.
+## Kontrak API
+
+[`docs/api-contract.md`](docs/api-contract.md): endpoint, format error, alur status pesanan, definisi omzet/pesanan/rata-rata, kontrak bot Telegram dan layanan AI. Spesifikasi mesin: [`docs/openapi.json`](docs/openapi.json), dibuat dari kode dan dicek CI.
+
+Angka rekap dan dasbor memakai definisi yang sama dengan notebook DS. Test API membandingkan hasil endpoint dengan `ds/output/*.csv` untuk setiap hari data.
+
+## Deploy
+
+Semua bisa di free tier. Urutan: database → API → web → AI.
+
+1. **Postgres**: buat database di Neon atau Supabase, ambil connection string. Kalau memakai pooler mode transaction, set `DB_PREPARE=false`.
+2. **API** (Render / Railway / Fly.io, dari `apps/api/Dockerfile`, build context root repo):
+
+   | Env              | Isi                                               |
+   | ---------------- | ------------------------------------------------- |
+   | `DATABASE_URL`   | Connection string Postgres                        |
+   | `CORS_ORIGINS`   | URL web, mis. `https://taichan-kating.vercel.app` |
+   | `RUN_MIGRATIONS` | `true` (migrasi otomatis saat start)              |
+   | `PORT`           | Biasanya diisi platform                           |
+
+   Healthcheck: `GET /health`. Isi data awal sekali dari lokal: `DATABASE_URL=<url produksi> bun run db:seed -- --menus-only`.
+
+3. **Web** (Vercel / Cloudflare Pages / Netlify): root repo, install `bun install`, build `bun run --filter @taichan/web build`, output `apps/web/dist`, env build `PUBLIC_API_URL=<url API>`. Atau Docker: `apps/web/Dockerfile` (nginx, port 4321).
+4. **AI** (Render / Hugging Face Spaces): `ai/Dockerfile`, build context `ai/`.
+
+## Kontribusi
+
+- Branch dari `dev`: `feat/<scope>-<nama>`, `fix/<scope>-<nama>`, `docs/<nama>`. Scope: `api`, `web`, `shared`, `ai`, `ds`, `docs`, `ci`.
+- Commit: [Conventional Commits](https://www.conventionalcommits.org/id/v1.0.0/), mis. `feat(web): add queue board`.
+- PR ke `dev`, isi template, minimal 1 reviewer, CI harus hijau. Dilarang push langsung ke `main` dan `dev`.
+- `main` hanya menerima PR dari `dev` untuk rilis.
+- Panduan untuk AI coding agent dan aturan kode lengkap: [`AGENTS.md`](AGENTS.md).
+
+### Setup repository (admin)
+
+- [ ] Branch protection `main` dan `dev`: wajib PR, 1 approval, status check `CI` lolos.
+- [ ] Lengkapi username di tabel Tim dan `.github/CODEOWNERS`.
+
+## Sumber data
+
+Data penjualan di `ds/data` adalah data sintetis (saran advisor untuk MVP) yang disusun dari transaksi asli UMKM F&B lain (Mendeley Data, CC BY 4.0) dengan menu dan harga Taichan Kating. Rincian: [`ds/README.md`](ds/README.md).

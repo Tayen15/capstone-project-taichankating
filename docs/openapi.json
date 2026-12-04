@@ -1,0 +1,3054 @@
+{
+  "info": {
+    "title": "Taichan Kating API",
+    "description": "API pencatatan pesanan, antrean, pembayaran, dan rekap penjualan Taichan Kating. Kontrak lintas tim (Full-Stack, Gen AI, DS) ada di docs/api-contract.md.",
+    "version": "1.0.0"
+  },
+  "tags": [
+    {
+      "name": "Menu",
+      "description": "Daftar menu dan harga"
+    },
+    {
+      "name": "Pesanan",
+      "description": "Kasir & bot: buat pesanan, status, pembayaran"
+    },
+    {
+      "name": "Antrean",
+      "description": "Publik: posisi antrean pembeli & layar antrean"
+    },
+    {
+      "name": "Laporan",
+      "description": "Rekap harian & dasbor owner"
+    },
+    {
+      "name": "Sistem",
+      "description": "Healthcheck"
+    }
+  ],
+  "openapi": "3.1.2",
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": [
+          "Sistem"
+        ],
+        "operationId": "getHealth",
+        "summary": "Cek kesehatan API dan koneksi database (untuk healthcheck deploy)",
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status",
+                    "db"
+                  ],
+                  "properties": {
+                    "status": {
+                      "const": "ok",
+                      "type": "string"
+                    },
+                    "db": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Response for status 503",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status",
+                    "db"
+                  ],
+                  "properties": {
+                    "status": {
+                      "const": "degraded",
+                      "type": "string"
+                    },
+                    "db": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/menus": {
+      "get": {
+        "tags": [
+          "Menu"
+        ],
+        "operationId": "listMenus",
+        "summary": "Daftar menu",
+        "description": "Default hanya menu aktif. Dipakai kasir, bot Gen AI, dan DS.",
+        "parameters": [
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "sate",
+                "minuman",
+                "pelengkap",
+                "add_on"
+              ]
+            }
+          },
+          {
+            "name": "includeInactive",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": false,
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MenuList"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Menu"
+        ],
+        "operationId": "createMenu",
+        "summary": "Tambah menu",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MenuCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Response for status 201",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Menu"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Format error seragam untuk semua endpoint",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Format error seragam untuk semua endpoint",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/menus/{id}": {
+      "patch": {
+        "tags": [
+          "Menu"
+        ],
+        "operationId": "updateMenu",
+        "summary": "Ubah harga / nama / status aktif menu",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MenuUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Menu"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Format error seragam untuk semua endpoint",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Format error seragam untuk semua endpoint",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/orders": {
+      "get": {
+        "tags": [
+          "Pesanan"
+        ],
+        "operationId": "listOrders",
+        "summary": "Daftar pesanan per tanggal (FIFO)",
+        "description": "Default tanggal bisnis hari ini (WIB). Urut nomor antrean naik. Dipakai layar antrean karyawan.",
+        "parameters": [
+          {
+            "name": "date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "date",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "Tanggal bisnis WIB (YYYY-MM-DD)",
+              "examples": [
+                "2026-12-04"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Satu status atau beberapa (`?status=antre&status=diproses`)",
+              "anyOf": [
+                {
+                  "description": "antre -> diproses -> siap -> selesai",
+                  "type": "string",
+                  "enum": [
+                    "antre",
+                    "diproses",
+                    "siap",
+                    "selesai",
+                    "dibatalkan"
+                  ]
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "description": "antre -> diproses -> siap -> selesai",
+                    "type": "string",
+                    "enum": [
+                      "antre",
+                      "diproses",
+                      "siap",
+                      "selesai",
+                      "dibatalkan"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderList"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Pesanan"
+        ],
+        "operationId": "createOrder",
+        "summary": "Buat pesanan dan ambil nomor antrean",
+        "description": "Total dihitung server dari harga menu aktif. Dipakai kasir (source=kasir) dan bot (source=telegram/whatsapp).",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Response for status 201",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Format error seragam untuk semua endpoint",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/orders/{id}": {
+      "get": {
+        "tags": [
+          "Pesanan"
+        ],
+        "operationId": "getOrder",
+        "summary": "Detail pesanan",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Format error seragam untuk semua endpoint",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/orders/{id}/status": {
+      "patch": {
+        "tags": [
+          "Pesanan"
+        ],
+        "operationId": "updateOrderStatus",
+        "summary": "Ubah status pesanan",
+        "description": "Transisi valid: antre->diproses->siap->selesai, antre/diproses->dibatalkan. `selesai` butuh status bayar lunas.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderStatusUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Format error seragam untuk semua endpoint",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Format error seragam untuk semua endpoint",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/orders/{id}/payments": {
+      "post": {
+        "tags": [
+          "Pesanan"
+        ],
+        "operationId": "recordPayment",
+        "summary": "Catat pembayaran",
+        "description": "Nominal = total pesanan. Satu pesanan satu pembayaran.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Response for status 201",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Format error seragam untuk semua endpoint",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Format error seragam untuk semua endpoint",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/orders/{id}/checklist": {
+      "patch": {
+        "tags": [
+          "Pesanan"
+        ],
+        "operationId": "updateTakeawayChecklist",
+        "summary": "Centang bumbu pesanan bungkus",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Checklist bumbu bungkus. Hanya untuk bungkus / pickup_gojek.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TakeawayChecklist"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Format error seragam untuk semua endpoint",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Format error seragam untuk semua endpoint",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/queue/board": {
+      "get": {
+        "tags": [
+          "Antrean"
+        ],
+        "operationId": "getQueueBoard",
+        "summary": "Layar antrean publik",
+        "parameters": [
+          {
+            "name": "date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "date",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "Tanggal bisnis WIB (YYYY-MM-DD)",
+              "examples": [
+                "2026-12-04"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Layar antrean publik (TV / tablet di warung)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueBoard"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/queue/{id}": {
+      "get": {
+        "tags": [
+          "Antrean"
+        ],
+        "operationId": "getQueueTicket",
+        "summary": "Cek posisi antrean pembeli",
+        "description": "Publik. ID pesanan (UUID) dibagikan lewat link `?order=` / QR.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Data publik untuk halaman cek antrean pembeli (`/antrean/:id`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueueTicket"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Format error seragam untuk semua endpoint",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/reports/daily": {
+      "get": {
+        "tags": [
+          "Laporan"
+        ],
+        "operationId": "getDailyReport",
+        "summary": "Rekap penjualan harian (T36)",
+        "description": "Omzet, jumlah pesanan, rata-rata transaksi, per menu, per jenis, per jam.",
+        "parameters": [
+          {
+            "name": "date",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "date",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "Tanggal bisnis WIB (YYYY-MM-DD)",
+              "examples": [
+                "2026-12-04"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DailyReport"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/reports/summary": {
+      "get": {
+        "tags": [
+          "Laporan"
+        ],
+        "operationId": "getSalesSummary",
+        "summary": "Ringkasan dasbor penjualan (T37)",
+        "description": "Default 30 hari terakhir yang punya data. Tren omzet harian & mingguan, menu terlaris, jam & hari ramai, porsi kanal.",
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "date",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "Tanggal bisnis WIB (YYYY-MM-DD)",
+              "examples": [
+                "2026-12-04"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "format": "date",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "Tanggal bisnis WIB (YYYY-MM-DD)",
+              "examples": [
+                "2026-12-04"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesSummary"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Format error seragam untuk semua endpoint",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ApiError": {
+        "description": "Format error seragam untuk semua endpoint",
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "examples": [
+                  "NOT_FOUND"
+                ],
+                "type": "string"
+              },
+              "message": {
+                "examples": [
+                  "Pesanan tidak ditemukan"
+                ],
+                "type": "string"
+              },
+              "details": {}
+            }
+          }
+        },
+        "$id": "#/components/schemas/ApiError"
+      },
+      "Menu": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "category",
+          "price",
+          "isActive"
+        ],
+        "properties": {
+          "id": {
+            "examples": [
+              "M04"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "examples": [
+              "Taichan Crispy"
+            ],
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "sate",
+              "minuman",
+              "pelengkap",
+              "add_on"
+            ]
+          },
+          "price": {
+            "minimum": 0,
+            "description": "Rupiah, tanpa desimal",
+            "anyOf": [
+              {
+                "format": "integer",
+                "default": 0,
+                "type": "string"
+              },
+              {
+                "minimum": 0,
+                "description": "Rupiah, tanpa desimal",
+                "type": "integer"
+              }
+            ]
+          },
+          "isActive": {
+            "type": "boolean"
+          }
+        },
+        "$id": "#/components/schemas/Menu"
+      },
+      "MenuList": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "id",
+            "name",
+            "category",
+            "price",
+            "isActive"
+          ],
+          "properties": {
+            "id": {
+              "examples": [
+                "M04"
+              ],
+              "type": "string"
+            },
+            "name": {
+              "examples": [
+                "Taichan Crispy"
+              ],
+              "type": "string"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "sate",
+                "minuman",
+                "pelengkap",
+                "add_on"
+              ]
+            },
+            "price": {
+              "minimum": 0,
+              "description": "Rupiah, tanpa desimal",
+              "anyOf": [
+                {
+                  "format": "integer",
+                  "default": 0,
+                  "type": "string"
+                },
+                {
+                  "minimum": 0,
+                  "description": "Rupiah, tanpa desimal",
+                  "type": "integer"
+                }
+              ]
+            },
+            "isActive": {
+              "type": "boolean"
+            }
+          },
+          "$id": "#/components/schemas/Menu"
+        },
+        "$id": "#/components/schemas/MenuList"
+      },
+      "MenuCreate": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "category",
+          "price"
+        ],
+        "properties": {
+          "id": {
+            "pattern": "^M\\d{2,3}$",
+            "examples": [
+              "M14"
+            ],
+            "type": "string"
+          },
+          "name": {
+            "minLength": 2,
+            "maxLength": 80,
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "sate",
+              "minuman",
+              "pelengkap",
+              "add_on"
+            ]
+          },
+          "price": {
+            "minimum": 0,
+            "maximum": 10000000,
+            "anyOf": [
+              {
+                "format": "integer",
+                "default": 0,
+                "type": "string"
+              },
+              {
+                "minimum": 0,
+                "maximum": 10000000,
+                "type": "integer"
+              }
+            ]
+          },
+          "isActive": {
+            "default": true,
+            "type": "boolean"
+          }
+        },
+        "$id": "#/components/schemas/MenuCreate"
+      },
+      "MenuUpdate": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "minLength": 2,
+            "maxLength": 80,
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "sate",
+              "minuman",
+              "pelengkap",
+              "add_on"
+            ]
+          },
+          "price": {
+            "minimum": 0,
+            "maximum": 10000000,
+            "anyOf": [
+              {
+                "format": "integer",
+                "default": 0,
+                "type": "string"
+              },
+              {
+                "minimum": 0,
+                "maximum": 10000000,
+                "type": "integer"
+              }
+            ]
+          },
+          "isActive": {
+            "default": true,
+            "type": "boolean"
+          }
+        },
+        "$id": "#/components/schemas/MenuUpdate"
+      },
+      "Order": {
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "businessDate",
+          "queueNumber",
+          "customerName",
+          "source",
+          "type",
+          "status",
+          "paymentStatus",
+          "totalPrice",
+          "note",
+          "takeawayChecklist",
+          "items",
+          "payment",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "code": {
+            "examples": [
+              "TK-20261204-007"
+            ],
+            "type": "string"
+          },
+          "businessDate": {
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "Tanggal bisnis WIB (YYYY-MM-DD)",
+            "examples": [
+              "2026-12-04"
+            ],
+            "type": "string"
+          },
+          "queueNumber": {
+            "minimum": 1,
+            "examples": [
+              7
+            ],
+            "anyOf": [
+              {
+                "format": "integer",
+                "default": 0,
+                "type": "string"
+              },
+              {
+                "minimum": 1,
+                "examples": [
+                  7
+                ],
+                "type": "integer"
+              }
+            ]
+          },
+          "customerName": {
+            "nullable": true,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "description": "Kanal pesanan masuk",
+            "type": "string",
+            "enum": [
+              "kasir",
+              "whatsapp",
+              "telegram"
+            ]
+          },
+          "type": {
+            "description": "Jenis pesanan",
+            "type": "string",
+            "enum": [
+              "makan_di_tempat",
+              "bungkus",
+              "pickup_gojek"
+            ]
+          },
+          "status": {
+            "description": "antre -> diproses -> siap -> selesai",
+            "type": "string",
+            "enum": [
+              "antre",
+              "diproses",
+              "siap",
+              "selesai",
+              "dibatalkan"
+            ]
+          },
+          "paymentStatus": {
+            "type": "string",
+            "enum": [
+              "belum_bayar",
+              "lunas"
+            ]
+          },
+          "totalPrice": {
+            "minimum": 0,
+            "description": "Rupiah, tanpa desimal",
+            "anyOf": [
+              {
+                "format": "integer",
+                "default": 0,
+                "type": "string"
+              },
+              {
+                "minimum": 0,
+                "description": "Rupiah, tanpa desimal",
+                "type": "integer"
+              }
+            ]
+          },
+          "note": {
+            "nullable": true,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "takeawayChecklist": {
+            "nullable": true,
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "sambal": {
+                "type": "boolean"
+              },
+              "jeruk_nipis": {
+                "type": "boolean"
+              },
+              "bumbu_asin": {
+                "type": "boolean"
+              },
+              "bawang_goreng": {
+                "type": "boolean"
+              }
+            },
+            "description": "Checklist bumbu bungkus. Hanya untuk bungkus / pickup_gojek.",
+            "$id": "#/components/schemas/TakeawayChecklist"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "menuId",
+                "menuName",
+                "quantity",
+                "price",
+                "subtotal",
+                "spiceLevel",
+                "sambalDipisah",
+                "note"
+              ],
+              "properties": {
+                "menuId": {
+                  "examples": [
+                    "M04"
+                  ],
+                  "type": "string"
+                },
+                "menuName": {
+                  "examples": [
+                    "Taichan Crispy"
+                  ],
+                  "type": "string"
+                },
+                "quantity": {
+                  "minimum": 1,
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 1,
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "price": {
+                  "minimum": 0,
+                  "description": "Rupiah, tanpa desimal",
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "description": "Rupiah, tanpa desimal",
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "subtotal": {
+                  "minimum": 0,
+                  "description": "Rupiah, tanpa desimal",
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "description": "Rupiah, tanpa desimal",
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "spiceLevel": {
+                  "nullable": true,
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "tidak_pedas",
+                    "sedang",
+                    "pedas",
+                    "extra_pedas"
+                  ]
+                },
+                "sambalDipisah": {
+                  "type": "boolean"
+                },
+                "note": {
+                  "nullable": true,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "payment": {
+            "nullable": true,
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "method",
+              "amount",
+              "reference",
+              "paidAt"
+            ],
+            "properties": {
+              "method": {
+                "type": "string",
+                "enum": [
+                  "tunai",
+                  "qris"
+                ]
+              },
+              "amount": {
+                "minimum": 0,
+                "description": "Rupiah, tanpa desimal",
+                "anyOf": [
+                  {
+                    "format": "integer",
+                    "default": 0,
+                    "type": "string"
+                  },
+                  {
+                    "minimum": 0,
+                    "description": "Rupiah, tanpa desimal",
+                    "type": "integer"
+                  }
+                ]
+              },
+              "reference": {
+                "nullable": true,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "paidAt": {
+                "format": "date-time",
+                "examples": [
+                  "2026-12-04T14:14:00.000Z"
+                ],
+                "type": "string"
+              }
+            }
+          },
+          "createdAt": {
+            "format": "date-time",
+            "examples": [
+              "2026-12-04T14:14:00.000Z"
+            ],
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "examples": [
+              "2026-12-04T14:14:00.000Z"
+            ],
+            "type": "string"
+          }
+        },
+        "$id": "#/components/schemas/Order"
+      },
+      "OrderList": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "id",
+            "code",
+            "businessDate",
+            "queueNumber",
+            "customerName",
+            "source",
+            "type",
+            "status",
+            "paymentStatus",
+            "totalPrice",
+            "note",
+            "takeawayChecklist",
+            "items",
+            "payment",
+            "createdAt",
+            "updatedAt"
+          ],
+          "properties": {
+            "id": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "code": {
+              "examples": [
+                "TK-20261204-007"
+              ],
+              "type": "string"
+            },
+            "businessDate": {
+              "format": "date",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "Tanggal bisnis WIB (YYYY-MM-DD)",
+              "examples": [
+                "2026-12-04"
+              ],
+              "type": "string"
+            },
+            "queueNumber": {
+              "minimum": 1,
+              "examples": [
+                7
+              ],
+              "anyOf": [
+                {
+                  "format": "integer",
+                  "default": 0,
+                  "type": "string"
+                },
+                {
+                  "minimum": 1,
+                  "examples": [
+                    7
+                  ],
+                  "type": "integer"
+                }
+              ]
+            },
+            "customerName": {
+              "nullable": true,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "source": {
+              "description": "Kanal pesanan masuk",
+              "type": "string",
+              "enum": [
+                "kasir",
+                "whatsapp",
+                "telegram"
+              ]
+            },
+            "type": {
+              "description": "Jenis pesanan",
+              "type": "string",
+              "enum": [
+                "makan_di_tempat",
+                "bungkus",
+                "pickup_gojek"
+              ]
+            },
+            "status": {
+              "description": "antre -> diproses -> siap -> selesai",
+              "type": "string",
+              "enum": [
+                "antre",
+                "diproses",
+                "siap",
+                "selesai",
+                "dibatalkan"
+              ]
+            },
+            "paymentStatus": {
+              "type": "string",
+              "enum": [
+                "belum_bayar",
+                "lunas"
+              ]
+            },
+            "totalPrice": {
+              "minimum": 0,
+              "description": "Rupiah, tanpa desimal",
+              "anyOf": [
+                {
+                  "format": "integer",
+                  "default": 0,
+                  "type": "string"
+                },
+                {
+                  "minimum": 0,
+                  "description": "Rupiah, tanpa desimal",
+                  "type": "integer"
+                }
+              ]
+            },
+            "note": {
+              "nullable": true,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "takeawayChecklist": {
+              "nullable": true,
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "sambal": {
+                  "type": "boolean"
+                },
+                "jeruk_nipis": {
+                  "type": "boolean"
+                },
+                "bumbu_asin": {
+                  "type": "boolean"
+                },
+                "bawang_goreng": {
+                  "type": "boolean"
+                }
+              },
+              "description": "Checklist bumbu bungkus. Hanya untuk bungkus / pickup_gojek.",
+              "$id": "#/components/schemas/TakeawayChecklist"
+            },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "menuId",
+                  "menuName",
+                  "quantity",
+                  "price",
+                  "subtotal",
+                  "spiceLevel",
+                  "sambalDipisah",
+                  "note"
+                ],
+                "properties": {
+                  "menuId": {
+                    "examples": [
+                      "M04"
+                    ],
+                    "type": "string"
+                  },
+                  "menuName": {
+                    "examples": [
+                      "Taichan Crispy"
+                    ],
+                    "type": "string"
+                  },
+                  "quantity": {
+                    "minimum": 1,
+                    "anyOf": [
+                      {
+                        "format": "integer",
+                        "default": 0,
+                        "type": "string"
+                      },
+                      {
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    ]
+                  },
+                  "price": {
+                    "minimum": 0,
+                    "description": "Rupiah, tanpa desimal",
+                    "anyOf": [
+                      {
+                        "format": "integer",
+                        "default": 0,
+                        "type": "string"
+                      },
+                      {
+                        "minimum": 0,
+                        "description": "Rupiah, tanpa desimal",
+                        "type": "integer"
+                      }
+                    ]
+                  },
+                  "subtotal": {
+                    "minimum": 0,
+                    "description": "Rupiah, tanpa desimal",
+                    "anyOf": [
+                      {
+                        "format": "integer",
+                        "default": 0,
+                        "type": "string"
+                      },
+                      {
+                        "minimum": 0,
+                        "description": "Rupiah, tanpa desimal",
+                        "type": "integer"
+                      }
+                    ]
+                  },
+                  "spiceLevel": {
+                    "nullable": true,
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "tidak_pedas",
+                      "sedang",
+                      "pedas",
+                      "extra_pedas"
+                    ]
+                  },
+                  "sambalDipisah": {
+                    "type": "boolean"
+                  },
+                  "note": {
+                    "nullable": true,
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            },
+            "payment": {
+              "nullable": true,
+              "type": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "method",
+                "amount",
+                "reference",
+                "paidAt"
+              ],
+              "properties": {
+                "method": {
+                  "type": "string",
+                  "enum": [
+                    "tunai",
+                    "qris"
+                  ]
+                },
+                "amount": {
+                  "minimum": 0,
+                  "description": "Rupiah, tanpa desimal",
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "description": "Rupiah, tanpa desimal",
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "reference": {
+                  "nullable": true,
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "paidAt": {
+                  "format": "date-time",
+                  "examples": [
+                    "2026-12-04T14:14:00.000Z"
+                  ],
+                  "type": "string"
+                }
+              }
+            },
+            "createdAt": {
+              "format": "date-time",
+              "examples": [
+                "2026-12-04T14:14:00.000Z"
+              ],
+              "type": "string"
+            },
+            "updatedAt": {
+              "format": "date-time",
+              "examples": [
+                "2026-12-04T14:14:00.000Z"
+              ],
+              "type": "string"
+            }
+          },
+          "$id": "#/components/schemas/Order"
+        },
+        "$id": "#/components/schemas/OrderList"
+      },
+      "OrderCreate": {
+        "type": "object",
+        "required": [
+          "type",
+          "items"
+        ],
+        "properties": {
+          "customerName": {
+            "maxLength": 60,
+            "examples": [
+              "Raka / Meja 04"
+            ],
+            "type": "string"
+          },
+          "source": {
+            "description": "Kanal pesanan masuk",
+            "type": "string",
+            "enum": [
+              "kasir",
+              "whatsapp",
+              "telegram"
+            ]
+          },
+          "type": {
+            "description": "Jenis pesanan",
+            "type": "string",
+            "enum": [
+              "makan_di_tempat",
+              "bungkus",
+              "pickup_gojek"
+            ]
+          },
+          "items": {
+            "minItems": 1,
+            "maxItems": 30,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "menuId",
+                "quantity"
+              ],
+              "properties": {
+                "menuId": {
+                  "examples": [
+                    "M04"
+                  ],
+                  "type": "string"
+                },
+                "quantity": {
+                  "minimum": 1,
+                  "maximum": 100,
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 1,
+                      "maximum": 100,
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "spiceLevel": {
+                  "type": "string",
+                  "enum": [
+                    "tidak_pedas",
+                    "sedang",
+                    "pedas",
+                    "extra_pedas"
+                  ]
+                },
+                "sambalDipisah": {
+                  "default": false,
+                  "type": "boolean"
+                },
+                "note": {
+                  "maxLength": 200,
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "note": {
+            "maxLength": 300,
+            "type": "string"
+          },
+          "takeawayChecklist": {
+            "type": "object",
+            "properties": {
+              "sambal": {
+                "type": "boolean"
+              },
+              "jeruk_nipis": {
+                "type": "boolean"
+              },
+              "bumbu_asin": {
+                "type": "boolean"
+              },
+              "bawang_goreng": {
+                "type": "boolean"
+              }
+            },
+            "description": "Checklist bumbu bungkus. Hanya untuk bungkus / pickup_gojek."
+          },
+          "payment": {
+            "description": "Isi kalau pembeli langsung bayar. Kosong = belum bayar.",
+            "type": "object",
+            "required": [
+              "method"
+            ],
+            "properties": {
+              "method": {
+                "type": "string",
+                "enum": [
+                  "tunai",
+                  "qris"
+                ]
+              },
+              "reference": {
+                "maxLength": 120,
+                "type": "string"
+              }
+            }
+          }
+        },
+        "$id": "#/components/schemas/OrderCreate"
+      },
+      "OrderStatusUpdate": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "description": "antre -> diproses -> siap -> selesai",
+            "type": "string",
+            "enum": [
+              "antre",
+              "diproses",
+              "siap",
+              "selesai",
+              "dibatalkan"
+            ]
+          }
+        },
+        "$id": "#/components/schemas/OrderStatusUpdate"
+      },
+      "PaymentCreate": {
+        "type": "object",
+        "required": [
+          "method"
+        ],
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "tunai",
+              "qris"
+            ]
+          },
+          "reference": {
+            "maxLength": 120,
+            "type": "string"
+          }
+        },
+        "$id": "#/components/schemas/PaymentCreate"
+      },
+      "TakeawayChecklist": {
+        "type": "object",
+        "properties": {
+          "sambal": {
+            "type": "boolean"
+          },
+          "jeruk_nipis": {
+            "type": "boolean"
+          },
+          "bumbu_asin": {
+            "type": "boolean"
+          },
+          "bawang_goreng": {
+            "type": "boolean"
+          }
+        },
+        "description": "Checklist bumbu bungkus. Hanya untuk bungkus / pickup_gojek.",
+        "$id": "#/components/schemas/TakeawayChecklist"
+      },
+      "QueueTicket": {
+        "description": "Data publik untuk halaman cek antrean pembeli (`/antrean/:id`)",
+        "type": "object",
+        "required": [
+          "id",
+          "code",
+          "businessDate",
+          "queueNumber",
+          "customerName",
+          "type",
+          "status",
+          "paymentStatus",
+          "totalPrice",
+          "ordersAhead",
+          "items",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "businessDate": {
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "Tanggal bisnis WIB (YYYY-MM-DD)",
+            "examples": [
+              "2026-12-04"
+            ],
+            "type": "string"
+          },
+          "queueNumber": {
+            "anyOf": [
+              {
+                "format": "integer",
+                "default": 0,
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              }
+            ]
+          },
+          "customerName": {
+            "nullable": true,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "type": {
+            "description": "Jenis pesanan",
+            "type": "string",
+            "enum": [
+              "makan_di_tempat",
+              "bungkus",
+              "pickup_gojek"
+            ]
+          },
+          "status": {
+            "description": "antre -> diproses -> siap -> selesai",
+            "type": "string",
+            "enum": [
+              "antre",
+              "diproses",
+              "siap",
+              "selesai",
+              "dibatalkan"
+            ]
+          },
+          "paymentStatus": {
+            "type": "string",
+            "enum": [
+              "belum_bayar",
+              "lunas"
+            ]
+          },
+          "totalPrice": {
+            "minimum": 0,
+            "description": "Rupiah, tanpa desimal",
+            "anyOf": [
+              {
+                "format": "integer",
+                "default": 0,
+                "type": "string"
+              },
+              {
+                "minimum": 0,
+                "description": "Rupiah, tanpa desimal",
+                "type": "integer"
+              }
+            ]
+          },
+          "ordersAhead": {
+            "minimum": 0,
+            "description": "Jumlah pesanan aktif (antre/diproses) dengan nomor lebih kecil",
+            "anyOf": [
+              {
+                "format": "integer",
+                "default": 0,
+                "type": "string"
+              },
+              {
+                "minimum": 0,
+                "description": "Jumlah pesanan aktif (antre/diproses) dengan nomor lebih kecil",
+                "type": "integer"
+              }
+            ]
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "menuName",
+                "quantity",
+                "subtotal"
+              ],
+              "properties": {
+                "menuName": {
+                  "examples": [
+                    "Taichan Crispy"
+                  ],
+                  "type": "string"
+                },
+                "quantity": {
+                  "minimum": 1,
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 1,
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "subtotal": {
+                  "minimum": 0,
+                  "description": "Rupiah, tanpa desimal",
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "description": "Rupiah, tanpa desimal",
+                      "type": "integer"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "createdAt": {
+            "format": "date-time",
+            "examples": [
+              "2026-12-04T14:14:00.000Z"
+            ],
+            "type": "string"
+          }
+        },
+        "$id": "#/components/schemas/QueueTicket"
+      },
+      "QueueBoard": {
+        "description": "Layar antrean publik (TV / tablet di warung)",
+        "type": "object",
+        "required": [
+          "businessDate",
+          "waiting",
+          "inProgress",
+          "ready"
+        ],
+        "properties": {
+          "businessDate": {
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "Tanggal bisnis WIB (YYYY-MM-DD)",
+            "examples": [
+              "2026-12-04"
+            ],
+            "type": "string"
+          },
+          "waiting": {
+            "description": "Nomor antrean berstatus antre",
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "format": "integer",
+                  "default": 0,
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            }
+          },
+          "inProgress": {
+            "description": "Nomor antrean berstatus diproses",
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "format": "integer",
+                  "default": 0,
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            }
+          },
+          "ready": {
+            "description": "Nomor antrean siap diambil",
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "format": "integer",
+                  "default": 0,
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            }
+          }
+        },
+        "$id": "#/components/schemas/QueueBoard"
+      },
+      "DailyReport": {
+        "type": "object",
+        "required": [
+          "date",
+          "totals",
+          "byMenu",
+          "byType",
+          "bySource",
+          "byPaymentMethod",
+          "byHour"
+        ],
+        "properties": {
+          "date": {
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "Tanggal bisnis WIB (YYYY-MM-DD)",
+            "examples": [
+              "2026-12-04"
+            ],
+            "type": "string"
+          },
+          "totals": {
+            "description": "Omzet = jumlah total_price pesanan lunas yang tidak dibatalkan. Rata-rata transaksi = omzet / pesanan lunas. Sama dengan definisi notebook DS (pesanan selesai).",
+            "type": "object",
+            "required": [
+              "revenue",
+              "paidOrders",
+              "averageTransaction",
+              "unpaidOrders",
+              "cancelledOrders"
+            ],
+            "properties": {
+              "revenue": {
+                "minimum": 0,
+                "description": "Rupiah, tanpa desimal",
+                "anyOf": [
+                  {
+                    "format": "integer",
+                    "default": 0,
+                    "type": "string"
+                  },
+                  {
+                    "minimum": 0,
+                    "description": "Rupiah, tanpa desimal",
+                    "type": "integer"
+                  }
+                ]
+              },
+              "paidOrders": {
+                "minimum": 0,
+                "anyOf": [
+                  {
+                    "format": "integer",
+                    "default": 0,
+                    "type": "string"
+                  },
+                  {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                ]
+              },
+              "averageTransaction": {
+                "description": "Omzet / pesanan lunas, dibulatkan",
+                "anyOf": [
+                  {
+                    "format": "integer",
+                    "default": 0,
+                    "type": "string"
+                  },
+                  {
+                    "description": "Omzet / pesanan lunas, dibulatkan",
+                    "type": "integer"
+                  }
+                ]
+              },
+              "unpaidOrders": {
+                "minimum": 0,
+                "anyOf": [
+                  {
+                    "format": "integer",
+                    "default": 0,
+                    "type": "string"
+                  },
+                  {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                ]
+              },
+              "cancelledOrders": {
+                "minimum": 0,
+                "anyOf": [
+                  {
+                    "format": "integer",
+                    "default": 0,
+                    "type": "string"
+                  },
+                  {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                ]
+              }
+            }
+          },
+          "byMenu": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "menuId",
+                "menuName",
+                "category",
+                "quantity",
+                "revenue",
+                "revenueShare"
+              ],
+              "properties": {
+                "menuId": {
+                  "type": "string"
+                },
+                "menuName": {
+                  "type": "string"
+                },
+                "category": {
+                  "type": "string",
+                  "enum": [
+                    "sate",
+                    "minuman",
+                    "pelengkap",
+                    "add_on"
+                  ]
+                },
+                "quantity": {
+                  "minimum": 0,
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "revenue": {
+                  "minimum": 0,
+                  "description": "Rupiah, tanpa desimal",
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "description": "Rupiah, tanpa desimal",
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "revenueShare": {
+                  "description": "Persen dari omzet periode (0-100)",
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "byType": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "orders",
+                "revenue"
+              ],
+              "properties": {
+                "key": {
+                  "description": "Jenis pesanan",
+                  "type": "string",
+                  "enum": [
+                    "makan_di_tempat",
+                    "bungkus",
+                    "pickup_gojek"
+                  ]
+                },
+                "orders": {
+                  "minimum": 0,
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "revenue": {
+                  "minimum": 0,
+                  "description": "Rupiah, tanpa desimal",
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "description": "Rupiah, tanpa desimal",
+                      "type": "integer"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "bySource": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "orders",
+                "revenue"
+              ],
+              "properties": {
+                "key": {
+                  "description": "Kanal pesanan masuk",
+                  "type": "string",
+                  "enum": [
+                    "kasir",
+                    "whatsapp",
+                    "telegram"
+                  ]
+                },
+                "orders": {
+                  "minimum": 0,
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "revenue": {
+                  "minimum": 0,
+                  "description": "Rupiah, tanpa desimal",
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "description": "Rupiah, tanpa desimal",
+                      "type": "integer"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "byPaymentMethod": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "orders",
+                "revenue"
+              ],
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "enum": [
+                    "tunai",
+                    "qris"
+                  ]
+                },
+                "orders": {
+                  "minimum": 0,
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "revenue": {
+                  "minimum": 0,
+                  "description": "Rupiah, tanpa desimal",
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "description": "Rupiah, tanpa desimal",
+                      "type": "integer"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "byHour": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "hour",
+                "orders",
+                "revenue",
+                "avgOrdersPerDay"
+              ],
+              "properties": {
+                "hour": {
+                  "minimum": 0,
+                  "maximum": 23,
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "maximum": 23,
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "orders": {
+                  "minimum": 0,
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "revenue": {
+                  "minimum": 0,
+                  "description": "Rupiah, tanpa desimal",
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "description": "Rupiah, tanpa desimal",
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "avgOrdersPerDay": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        },
+        "$id": "#/components/schemas/DailyReport"
+      },
+      "SalesSummary": {
+        "type": "object",
+        "required": [
+          "range",
+          "dataRange",
+          "totals",
+          "daily",
+          "weekly",
+          "topMenus",
+          "byHour",
+          "byWeekday",
+          "bySource",
+          "byType"
+        ],
+        "properties": {
+          "range": {
+            "type": "object",
+            "required": [
+              "from",
+              "to",
+              "days"
+            ],
+            "properties": {
+              "from": {
+                "format": "date",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "Tanggal bisnis WIB (YYYY-MM-DD)",
+                "examples": [
+                  "2026-12-04"
+                ],
+                "type": "string"
+              },
+              "to": {
+                "format": "date",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "Tanggal bisnis WIB (YYYY-MM-DD)",
+                "examples": [
+                  "2026-12-04"
+                ],
+                "type": "string"
+              },
+              "days": {
+                "minimum": 0,
+                "anyOf": [
+                  {
+                    "format": "integer",
+                    "default": 0,
+                    "type": "string"
+                  },
+                  {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                ]
+              }
+            }
+          },
+          "dataRange": {
+            "nullable": true,
+            "description": "Tanggal pertama & terakhir yang punya pesanan",
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "from",
+              "to"
+            ],
+            "properties": {
+              "from": {
+                "format": "date",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "Tanggal bisnis WIB (YYYY-MM-DD)",
+                "examples": [
+                  "2026-12-04"
+                ],
+                "type": "string"
+              },
+              "to": {
+                "format": "date",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "Tanggal bisnis WIB (YYYY-MM-DD)",
+                "examples": [
+                  "2026-12-04"
+                ],
+                "type": "string"
+              }
+            }
+          },
+          "totals": {
+            "type": "object",
+            "required": [
+              "revenue",
+              "paidOrders",
+              "averageTransaction",
+              "activeDays",
+              "avgDailyRevenue",
+              "previousRevenue",
+              "revenueGrowth"
+            ],
+            "properties": {
+              "revenue": {
+                "minimum": 0,
+                "description": "Rupiah, tanpa desimal",
+                "anyOf": [
+                  {
+                    "format": "integer",
+                    "default": 0,
+                    "type": "string"
+                  },
+                  {
+                    "minimum": 0,
+                    "description": "Rupiah, tanpa desimal",
+                    "type": "integer"
+                  }
+                ]
+              },
+              "paidOrders": {
+                "minimum": 0,
+                "anyOf": [
+                  {
+                    "format": "integer",
+                    "default": 0,
+                    "type": "string"
+                  },
+                  {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                ]
+              },
+              "averageTransaction": {
+                "description": "Omzet / pesanan lunas, dibulatkan",
+                "anyOf": [
+                  {
+                    "format": "integer",
+                    "default": 0,
+                    "type": "string"
+                  },
+                  {
+                    "description": "Omzet / pesanan lunas, dibulatkan",
+                    "type": "integer"
+                  }
+                ]
+              },
+              "activeDays": {
+                "minimum": 0,
+                "anyOf": [
+                  {
+                    "format": "integer",
+                    "default": 0,
+                    "type": "string"
+                  },
+                  {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                ]
+              },
+              "avgDailyRevenue": {
+                "anyOf": [
+                  {
+                    "format": "integer",
+                    "default": 0,
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ]
+              },
+              "previousRevenue": {
+                "minimum": 0,
+                "description": "Rupiah, tanpa desimal",
+                "anyOf": [
+                  {
+                    "format": "integer",
+                    "default": 0,
+                    "type": "string"
+                  },
+                  {
+                    "minimum": 0,
+                    "description": "Rupiah, tanpa desimal",
+                    "type": "integer"
+                  }
+                ]
+              },
+              "revenueGrowth": {
+                "nullable": true,
+                "description": "Persen vs periode sebelumnya dengan panjang sama",
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            }
+          },
+          "daily": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "date",
+                "revenue",
+                "paidOrders",
+                "averageTransaction"
+              ],
+              "properties": {
+                "date": {
+                  "format": "date",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "description": "Tanggal bisnis WIB (YYYY-MM-DD)",
+                  "examples": [
+                    "2026-12-04"
+                  ],
+                  "type": "string"
+                },
+                "revenue": {
+                  "minimum": 0,
+                  "description": "Rupiah, tanpa desimal",
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "description": "Rupiah, tanpa desimal",
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "paidOrders": {
+                  "minimum": 0,
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "averageTransaction": {
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "weekly": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "weekStart",
+                "revenue",
+                "paidOrders"
+              ],
+              "properties": {
+                "weekStart": {
+                  "format": "date",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "description": "Tanggal bisnis WIB (YYYY-MM-DD)",
+                  "examples": [
+                    "2026-12-04"
+                  ],
+                  "type": "string"
+                },
+                "revenue": {
+                  "minimum": 0,
+                  "description": "Rupiah, tanpa desimal",
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "description": "Rupiah, tanpa desimal",
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "paidOrders": {
+                  "minimum": 0,
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "topMenus": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "menuId",
+                "menuName",
+                "category",
+                "quantity",
+                "revenue",
+                "revenueShare"
+              ],
+              "properties": {
+                "menuId": {
+                  "type": "string"
+                },
+                "menuName": {
+                  "type": "string"
+                },
+                "category": {
+                  "type": "string",
+                  "enum": [
+                    "sate",
+                    "minuman",
+                    "pelengkap",
+                    "add_on"
+                  ]
+                },
+                "quantity": {
+                  "minimum": 0,
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "revenue": {
+                  "minimum": 0,
+                  "description": "Rupiah, tanpa desimal",
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "description": "Rupiah, tanpa desimal",
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "revenueShare": {
+                  "description": "Persen dari omzet periode (0-100)",
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "byHour": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "hour",
+                "orders",
+                "revenue",
+                "avgOrdersPerDay"
+              ],
+              "properties": {
+                "hour": {
+                  "minimum": 0,
+                  "maximum": 23,
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "maximum": 23,
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "orders": {
+                  "minimum": 0,
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "revenue": {
+                  "minimum": 0,
+                  "description": "Rupiah, tanpa desimal",
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "description": "Rupiah, tanpa desimal",
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "avgOrdersPerDay": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "byWeekday": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "weekday",
+                "avgOrders",
+                "avgRevenue"
+              ],
+              "properties": {
+                "weekday": {
+                  "minimum": 1,
+                  "maximum": 7,
+                  "description": "ISO: 1 = Senin, 7 = Minggu",
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 1,
+                      "maximum": 7,
+                      "description": "ISO: 1 = Senin, 7 = Minggu",
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "avgOrders": {
+                  "type": "number"
+                },
+                "avgRevenue": {
+                  "type": "number"
+                }
+              }
+            }
+          },
+          "bySource": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "orders",
+                "revenue"
+              ],
+              "properties": {
+                "key": {
+                  "description": "Kanal pesanan masuk",
+                  "type": "string",
+                  "enum": [
+                    "kasir",
+                    "whatsapp",
+                    "telegram"
+                  ]
+                },
+                "orders": {
+                  "minimum": 0,
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "revenue": {
+                  "minimum": 0,
+                  "description": "Rupiah, tanpa desimal",
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "description": "Rupiah, tanpa desimal",
+                      "type": "integer"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "byType": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "key",
+                "orders",
+                "revenue"
+              ],
+              "properties": {
+                "key": {
+                  "description": "Jenis pesanan",
+                  "type": "string",
+                  "enum": [
+                    "makan_di_tempat",
+                    "bungkus",
+                    "pickup_gojek"
+                  ]
+                },
+                "orders": {
+                  "minimum": 0,
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  ]
+                },
+                "revenue": {
+                  "minimum": 0,
+                  "description": "Rupiah, tanpa desimal",
+                  "anyOf": [
+                    {
+                      "format": "integer",
+                      "default": 0,
+                      "type": "string"
+                    },
+                    {
+                      "minimum": 0,
+                      "description": "Rupiah, tanpa desimal",
+                      "type": "integer"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "$id": "#/components/schemas/SalesSummary"
+      }
+    }
+  }
+}

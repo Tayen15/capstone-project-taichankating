@@ -1,30 +1,29 @@
-## Ringkasan Perubahan
+## Ringkasan
 
-<!-- Jelaskan secara singkat apa yang diubah dan kenapa perubahan ini diperlukan -->
+<!-- Apa yang berubah dan kenapa. Tautkan task board, mis. "Menyelesaikan [T36]". -->
 
-## Divisi / Scope
+## Scope
 
-- [ ] Frontend (`frontend/`)
-- [ ] Backend (`backend/`)
-- [ ] AI (`ai/`)
+- [ ] API (`apps/api`)
+- [ ] Web (`apps/web`)
+- [ ] Shared (`packages/shared`)
+- [ ] Gen AI (`ai/`)
 - [ ] Data Science (`ds/`)
-- [ ] Docs / Config
+- [ ] Docs / CI / config
 
-## Jenis Perubahan
+## Kontrak
 
-- [ ] `feat`: Fitur baru
-- [ ] `fix`: Perbaikan bug
-- [ ] `refactor`: Refactor kode tanpa mengubah perilaku
-- [ ] `docs`: Pembaruan dokumentasi
-- [ ] `chore`: Konfigurasi, dependency, atau setup
+- [ ] Tidak mengubah endpoint, field, atau definisi angka
+- [ ] Mengubah kontrak: `docs/openapi.json` sudah di-export, `docs/api-contract.md` diperbarui, tim terdampak sudah diberi tahu
 
-## Checklist sebelum Review
+## Checklist
 
-- [ ] Branch target sudah benar (`dev` untuk fitur/fix, `main` hanya untuk rilis dari `dev`)
-- [ ] Kode sudah dites secara lokal dan berjalan tanpa error
-- [ ] Tidak ada file sensitif (`.env`, API key, credentials) yang ikut ter-commit
-- [ ] Tidak ada `console.log` / debug code yang tertinggal
+- [ ] Target branch `dev` (atau `main` hanya untuk rilis dari `dev`)
+- [ ] `bun run check` lolos (dan `pytest` untuk `ai/`)
+- [ ] Ada test untuk perilaku baru / bug yang diperbaiki
+- [ ] Tidak ada `.env`, kredensial, atau artefak besar yang ikut ter-commit
+- [ ] UI: dicek di lebar mobile (375px) dan desktop
 
-## Bukti / Screenshot (Opsional)
+## Bukti
 
-<!-- Lampirkan screenshot UI, response API, atau hasil evaluasi model jika relevan -->
+<!-- Screenshot UI, contoh respons API, atau hasil evaluasi model -->
