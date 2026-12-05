@@ -1,0 +1,170 @@
+"""Ekstraksi draf pesanan berbasis aturan & katalog menu dinamis (tanpa LLM eksternal)."""
+
+import re
+
+from .preprocess import normalize_text
+from .schemas import (
+    ExtractResult,
+    MenuRef,
+    OrderDraft,
+    OrderItemDraft,
+    OrderType,
+    SpiceLevel,
+)
+
+NUMBER_WORDS: dict[str, int] = {
+    "satu": 1,
+    "se": 1,
+    "seporsi": 1,
+    "sebungkus": 1,
+    "dua": 2,
+    "tiga": 3,
+    "empat": 4,
+    "lima": 5,
+    "enam": 6,
+    "tujuh": 7,
+    "delapan": 8,
+    "sembilan": 9,
+    "sepuluh": 10,
+}
+
+EXTRA_ALIASES: dict[str, list[str]] = {
+    "teh manis/tawar": ["es teh manis", "teh manis", "es teh", "teh tawar", "teh"],
+    "extra mozzarella": ["extra mozzarella", "mozzarella", "mozarella", "keju mozzarella", "keju"],
+    "air mineral": ["air mineral", "mineral", "aqua"],
+    "jeruk": ["es jeruk", "jeruk hangat", "jeruk"],
+    "cappucino": ["cappucino", "cappuccino", "kapucino"],
+    "taichan telur gulung": ["taichan telur gulung", "telur gulung"],
+    "taichan original": ["taichan original", "sate original", "original"],
+    "taichan crispy": ["taichan crispy", "sate crispy", "crispy"],
+    "taichan kulit": ["taichan kulit", "sate kulit", "kulit"],
+    "taichan mix": ["taichan mix", "sate mix", "mix"],
+}
+
+_QTY_BEFORE = re.compile(
+    r"(?:^|\s)(\d{1,2}|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sepuluh|seporsi|sebungkus)"
+    r"(?:\s+(?:porsi|bungkus|buah|cup|gelas))?\s+$"
+)
+_QTY_AFTER = re.compile(
+    r"^\s*(?:\s*)?(\d{1,2}|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sepuluh)"
+    r"(?:\s+(?:porsi|bungkus|buah|cup|gelas))?"
+)
+
+
+def _parse_qty(token: str) -> int:
+    if token.isdigit():
+        val = int(token)
+        return max(1, min(val, 100))
+    return NUMBER_WORDS.get(token, 1)
+
+
+def detect_order_type(norm_text: str) -> OrderType:
+    if any(
+        kw in norm_text
+        for kw in ("gojek", "gofood", "grab", "grabfood", "shopee", "ojol", "pickup", "pick up")
+    ):
+        return "pickup_gojek"
+    if any(
+        kw in norm_text
+        for kw in ("bungkus", "bungkusin", "takeaway", "take away", "dibawa pulang", "bawa pulang")
+    ):
+        return "bungkus"
+    return "makan_di_tempat"
+
+
+def detect_spice_level(norm_text: str) -> SpiceLevel | None:
+    if any(
+        kw in norm_text for kw in ("extra pedas", "ekstra pedas", "super pedas", "sangat pedas")
+    ):
+        return "extra_pedas"
+    if any(
+        kw in norm_text for kw in ("tidak pedas", "tanpa pedas", "tanpa cabe", "tidak pakai sambal")
+    ):
+        return "tidak_pedas"
+    if "pedas" in norm_text:
+        return "pedas"
+    if "sedang" in norm_text or "normal" in norm_text:
+        return "sedang"
+    return None
+
+
+def detect_sambal_dipisah(norm_text: str) -> bool | None:
+    if any(kw in norm_text for kw in ("sambal dipisah", "sambal pisah", "pisah sambal", "dipisah")):
+        return True
+    return None
+
+
+def _build_alias_index(menus: list[MenuRef]) -> list[tuple[str, MenuRef]]:
+    pairs: list[tuple[str, MenuRef]] = []
+    for menu in menus:
+        norm_name = normalize_text(menu.name)
+        aliases = {norm_name}
+        if norm_name.startswith("taichan "):
+            aliases.add(norm_name.removeprefix("taichan ").strip())
+        for extra in EXTRA_ALIASES.get(norm_name, []):
+            aliases.add(extra)
+        for alias in aliases:
+            if alias:
+                pairs.append((alias, menu))
+    pairs.sort(key=lambda pair: len(pair[0]), reverse=True)
+    return pairs
+
+
+class RuleOrderExtractor:
+    """Ekstraktor pesanan deterministik berbasis katalog `MenuRef`."""
+
+    def extract(self, text: str, menus: list[MenuRef]) -> ExtractResult:
+        norm = normalize_text(text)
+        order_type = detect_order_type(norm)
+        global_spice = detect_spice_level(norm)
+        sambal_dipisah = detect_sambal_dipisah(norm)
+
+        aliases = _build_alias_index(menus)
+        occupied: list[tuple[int, int]] = []
+        matched_items: dict[str, OrderItemDraft] = {}
+
+        for alias, menu in aliases:
+            pattern = re.compile(rf"\b{re.escape(alias)}\b")
+            for match in pattern.finditer(norm):
+                start, end = match.span()
+                if any(not (end <= s or start >= e) for s, e in occupied):
+                    continue
+                occupied.append((start, end))
+
+                before = norm[:start]
+                after = norm[end:]
+                qty = 1
+                if m_before := _QTY_BEFORE.search(before):
+                    qty = _parse_qty(m_before.group(1))
+                elif m_after := _QTY_AFTER.search(after):
+                    qty = _parse_qty(m_after.group(1))
+
+                if menu.id in matched_items:
+                    existing = matched_items[menu.id]
+                    existing.quantity = min(100, existing.quantity + qty)
+                    continue
+
+                spice: SpiceLevel | None = None
+                dipisah: bool | None = None
+                if menu.category == "sate":
+                    local_window = norm[max(0, start - 20) : min(len(norm), end + 35)]
+                    spice = detect_spice_level(local_window) or global_spice or "sedang"
+                    dipisah = sambal_dipisah
+
+                matched_items[menu.id] = OrderItemDraft(
+                    menu_id=menu.id,
+                    quantity=qty,
+                    spice_level=spice,
+                    sambal_dipisah=dipisah,
+                )
+
+        items = list(matched_items.values())
+        if not items:
+            return ExtractResult(order=None, unmatched=[norm] if norm else [], confidence=0.1)
+
+        confidence = min(0.95, 0.72 + 0.06 * len(items))
+        return ExtractResult(
+            order=OrderDraft(type=order_type, items=items),
+            unmatched=[],
+            confidence=round(confidence, 2),
+        )
