@@ -1,6 +1,6 @@
 # Kontrak API — Full-Stack, Gen AI, DS (T15)
 
-Status: **draf untuk disepakati** Irfan (Full-Stack), Firtiansyah (Gen AI), Rafa (DS). Bagian _Definisi angka_ dan _Data dari DS_ sudah final dari sisi DS. Bagian _Layanan AI_ masih usulan; ubah lewat PR kalau tim Gen AI butuh bentuk lain.
+Status: **disepakati bersama** Irfan (Full-Stack), Firtiansyah (Gen AI), Rafa (DS). Bagian _Definisi angka_, _Data dari DS_, dan _Layanan AI_ sudah final.
 
 Sumber kebenaran adalah kode. Spesifikasi mesin ada di [`openapi.json`](./openapi.json) (dibuat dari kode, dicek CI). Dokumen ini menjelaskan aturan yang tidak terlihat dari skema saja.
 
@@ -149,7 +149,7 @@ chat pembeli ─► bot ─► layanan AI (/v1/intent, /v1/extract-order)
 3. Balas dengan nomor antrean dan link `https://<web>/antrean?order=<id>`.
 4. Kalau API membalas `422 MENU_UNAVAILABLE`, tawarkan menu lain dari `details.menuIds`.
 
-## Layanan AI (`ai/`, T30–T31) — usulan
+## Layanan AI (`ai/`, T30–T31)
 
 FastAPI terpisah, port `8000`. Spesifikasi otomatis di `/docs` (Swagger) dan `/openapi.json`. Skema Pydantic ada di `ai/app/schemas.py`.
 

@@ -1,0 +1,211 @@
+text,intent
+halo min,sapaan
+hai kak,sapaan
+selamat malam kak,sapaan
+assalamualaikum min,sapaan
+permisi kak mau tanya,sapaan
+p min,sapaan
+halo taichan kating,sapaan
+selamat sore min,sapaan
+hai min masih buka gak,sapaan
+hi kak,sapaan
+pagi min,sapaan
+malam bang,sapaan
+halo bang,sapaan
+punten kak,sapaan
+permisi bang,sapaan
+assalamualaikum warahmatullahi wabarakatuh,sapaan
+halo kak selamat malam,sapaan
+min halo,sapaan
+kak permisi,sapaan
+hey min,sapaan
+halo admin,sapaan
+selamat malam taichan kating,sapaan
+hai bang,sapaan
+p kak,sapaan
+halo kak mau nanya dong,sapaan
+salam kenal min,sapaan
+malam kak,sapaan
+hai selamat malam,sapaan
+permisi min mau pesan,sapaan
+halo siap melayani kah,sapaan
+buka jam berapa ya kak,tanya_jam_buka
+jam buka taichan kating berapa,tanya_jam_buka
+hari ini buka gak min,tanya_jam_buka
+tutup jam berapa ya malam ini,tanya_jam_buka
+masih buka gak sekarang,tanya_jam_buka
+jam operasional warung kapan aja,tanya_jam_buka
+buka sampe jam berapa bang,tanya_jam_buka
+jam brp buka min,tanya_jam_buka
+minggu buka gak kak,tanya_jam_buka
+sabtu tutup jam berapa,tanya_jam_buka
+sekarang udah buka belum,tanya_jam_buka
+buka dari jam berapa sampai jam berapa,tanya_jam_buka
+taichan kating bukanya jam berapa,tanya_jam_buka
+malem ini buka ga min,tanya_jam_buka
+kalau jam 11 malam masih buka,tanya_jam_buka
+tutupnya jam berapa ya,tanya_jam_buka
+jadwal buka hari ini gimana,tanya_jam_buka
+apakah sekarang warung sudah buka,tanya_jam_buka
+jam tutupnya jam 12 malam ya,tanya_jam_buka
+masih terima orderan gak jam segini,tanya_jam_buka
+buka tiap hari gak kak,tanya_jam_buka
+hari senin libur gak min,tanya_jam_buka
+sampe jam brp bukanya,tanya_jam_buka
+jam berapa mulai buka,tanya_jam_buka
+order terakhir jam berapa,tanya_jam_buka
+close order jam berapa min,tanya_jam_buka
+udah tutup belum kak,tanya_jam_buka
+buka sore atau malam ya,tanya_jam_buka
+info jam buka dong min,tanya_jam_buka
+kalo ke warung jam 9 malam masih buka kan,tanya_jam_buka
+ada menu apa aja kak,tanya_menu
+daftar menu taichan kating dong,tanya_menu
+minumannya ada apa aja min,tanya_menu
+menu satenya ada apa aja,tanya_menu
+jual sate kulit gak kak,tanya_menu
+ada taichan crispy gak,tanya_menu
+pelengkapnya ada nasi atau lontong,tanya_menu
+menu best seller apa min,tanya_menu
+ada topping keju mozzarella gak,tanya_menu
+mie ada gak kak,tanya_menu
+minuman dinginnya apa aja,tanya_menu
+jualan apa aja di taichan kating,tanya_menu
+kirim list menunya dong min,tanya_menu
+menu yang tersedia hari ini apa aja,tanya_menu
+ada sate telur gulung gak,tanya_menu
+taichan mix isinya apa aja kak,tanya_menu
+lontong masih ready gak min,tanya_menu
+ada es jeruk gak,tanya_menu
+menu add on ada apa aja,tanya_menu
+jual cappucino gak bang,tanya_menu
+menu yang paling laris apa ya,tanya_menu
+ada taichan original kan,tanya_menu
+nasi putih tersedia gak,tanya_menu
+pilihan level pedasnya ada apa aja,tanya_menu
+bisa request sambal dipisah gak,tanya_menu
+list menu lengkap dong,tanya_menu
+apa aja menu makanan di sini,tanya_menu
+ready menu apa aja malam ini,tanya_menu
+taichan kulit masih ada gak,tanya_menu
+ada teh manis hangat gak min,tanya_menu
+harga taichan original berapa kak,tanya_harga
+taichan crispy seporsi berapaan,tanya_harga
+harga sate kulit berapa min,tanya_harga
+teh manis harganya berapa,tanya_harga
+nasi seporsi berapa ya,tanya_harga
+lontong harganya berapa kak,tanya_harga
+extra mozzarella nambah berapa,tanya_harga
+pricelist taichan kating dong min,tanya_harga
+taichan mix berapa duit bang,tanya_harga
+es jeruk berapaan kak,tanya_harga
+cappucino harganya berapa,tanya_harga
+air mineral berapa ya min,tanya_harga
+taichan telur gulung harganya berapa,tanya_harga
+mie seporsi berapaan,tanya_harga
+total harga 2 porsi crispy berapa,tanya_harga
+kisaran harga menunya berapa ya,tanya_harga
+berapaan harga sate taichannya,tanya_harga
+cek harga dong min,tanya_harga
+daftar harga menu lengkap berapa,tanya_harga
+harga per porsi sate berapa kak,tanya_harga
+kalo tambah keju kena biaya berapa,tanya_harga
+minumannya mulai dari harga berapa,tanya_harga
+taichan ori seporsi brp,tanya_harga
+brp harga lontong dan nasi,tanya_harga
+berapa harga taichan crispy,tanya_harga
+ongkos tambah mozzarella berapa,tanya_harga
+cappucino brp duit min,tanya_harga
+taichan kulit per porsi brp ya,tanya_harga
+info harga dong bang,tanya_harga
+harga semua menu berapaan kak,tanya_harga
+kak taichan crispy 2 pedes ya bungkus,pesan
+mau pesan taichan original 1 sedang makan di tempat,pesan
+pesen sate kulit 2 extra pedas sama es teh manis 2,pesan
+bungkus taichan mix 3 pedas sambal dipisah,pesan
+order taichan crispy 1 tidak pedas dan nasi 1,pesan
+kak mau beli taichan telur gulung 2 pedes pickup gojek,pesan
+pesan 2 porsi taichan original dan 1 lontong bungkus ya,pesan
+bang pesen kulit 1 sedang sama jeruk 1 makan sini,pesan
+mau order taichan crispy 2 pakai extra mozzarella bungkus,pesan
+kak pesan sate original 3 pedas sambel pisah,pesan
+saya mau pesan taichan mix 1 extra pedas dan mie 1,pesan
+beli taichan kulit 2 tidak pedas buat dibawa pulang,pesan
+pesen dong min taichan crispy 1 sedang air mineral 1,pesan
+mau order pickup gojek taichan original 2 pedas,pesan
+kak pesen 1 taichan telur gulung tidak pedas sama cappucino 1,pesan
+bungkusin taichan crispy 2 pedes ya min,pesan
+saya pesan nasi 2 taichan original 2 sedang makan di tempat,pesan
+order taichan kulit 3 pedas dan teh manis 2 bungkus,pesan
+kak mau pesan mix 1 crispy 1 semua pedas,pesan
+beli 2 porsi taichan crispy extra mozzarella pickup gojek,pesan
+pesen sate taichan ori 2 ga pedes sama lontong 2,pesan
+mau bungkus taichan telur gulung 1 sedang,pesan
+kak order cappucino 2 sama taichan kulit 2 pedes,pesan
+pesan makan di tempat taichan mix 2 sedang mie 1,pesan
+min saya mau pesen crispy 2 sambal dipisah ya bungkus,pesan
+beli jeruk 2 dan taichan original 1 pedas,pesan
+order 1 taichan crispy 1 kulit pedas semua buat pickup,pesan
+kak tolong buatin taichan original 2 extra pedas bungkus,pesan
+mau pesan lontong 1 taichan mix 1 sedang,pesan
+pesen 3 taichan crispy pedes sama 3 teh manis,pesan
+cek antrean dong min,cek_antrean
+antrean saya nomor berapa ya,cek_antrean
+pesanan atas nama rudi udah jadi belum,cek_antrean
+masih lama gak pesanan saya kak,cek_antrean
+status orderan TK-20261204-007 gimana min,cek_antrean
+tinggal berapa antrean lagi sebelum pesanan saya,cek_antrean
+pesanan saya udah diproses belum ya,cek_antrean
+antrean sekarang udah sampai nomor berapa,cek_antrean
+kak cek status pesanan dong,cek_antrean
+udah siap diambil belum orderan saya,cek_antrean
+berapa lama lagi pesanan nomor 5 selesai,cek_antrean
+cek tiket antrean saya min,cek_antrean
+orderan saya masih antre atau udah dimasak,cek_antrean
+antrean rame gak sekarang kak,cek_antrean
+nomor antrean 12 udah dipanggil belum,cek_antrean
+status pesanan bungkus saya gimana ya,cek_antrean
+kira kira nunggu berapa menit lagi min,cek_antrean
+pesanan saya udah selesai dibakar belum,cek_antrean
+mau tanya progres orderan saya dong,cek_antrean
+antrean ke 8 udah siap kah,cek_antrean
+cek orderan nomor 3 dong kak,cek_antrean
+pesanan pickup gojek saya udah ready belum,cek_antrean
+berapa orang lagi di depan antrean saya,cek_antrean
+apakah pesanan saya sudah lunas dan diproses,cek_antrean
+status antrean hari ini gimana,cek_antrean
+tolong cek pesanan saya udah sampe mana,cek_antrean
+nomor urut saya tinggal berapa lagi,cek_antrean
+orderan saya kok belum siap ya min,cek_antrean
+sudah bisa diambil di kasir belum pesanan saya,cek_antrean
+cek antrian dong bang,cek_antrean
+siapa presiden indonesia sekarang,di_luar_konteks
+tolong buatkan kode python untuk sorting,di_luar_konteks
+berapa hasil dari 25 dikali 48,di_luar_konteks
+cuaca di bogor hari ini hujan gak,di_luar_konteks
+jelaskan teori relativitas einstein,di_luar_konteks
+rekomendasi film horor netflix dong,di_luar_konteks
+siapa pemenang piala dunia 2022,di_luar_konteks
+tolong kerjakan PR matematika saya,di_luar_konteks
+gimana cara install windows 11,di_luar_konteks
+ceritakan dongeng sebelum tidur,di_luar_konteks
+apa ibukota negara jepang,di_luar_konteks
+buatkan puisi tentang senja,di_luar_konteks
+harga saham bbca hari ini berapa,di_luar_konteks
+resep cara membuat rendang padang,di_luar_konteks
+translate kalimat ini ke bahasa inggris,di_luar_konteks
+kapan jadwal pertandingan timnas indonesia,di_luar_konteks
+rekomendasi laptop untuk coding dong,di_luar_konteks
+kenapa langit berwarna biru,di_luar_konteks
+tolong debug error javascript ini,di_luar_konteks
+siapa penemu lampu pijar,di_luar_konteks
+apa arti mimpi dikejar ular,di_luar_konteks
+cara menurunkan berat badan dalam seminggu,di_luar_konteks
+lirik lagu indonesia raya dong,di_luar_konteks
+berapa kurs dollar terhadap rupiah hari ini,di_luar_konteks
+buatkan essay tentang pemanasan global,di_luar_konteks
+bagaimana cara membuat paspor baru,di_luar_konteks
+siapa penulis novel laskar pelangi,di_luar_konteks
+rekomendasi game mobile seru tahun ini,di_luar_konteks
+tolong ringkas artikel berita ini,di_luar_konteks
+apa rumus luas permukaan bola,di_luar_konteks

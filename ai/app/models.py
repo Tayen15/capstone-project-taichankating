@@ -1,14 +1,8 @@
-"""Tempat memuat model hasil training tim Gen AI (T29).
+"""Tempat memuat model hasil training tim Gen AI (T29 & T30).
 
-Belum ada model, jadi registry kosong dan endpoint membalas 503 MODEL_NOT_READY.
 Cara memasang model:
-
-1. Simpan artefak di `ai/artifacts/` (atau folder di env `AI_MODEL_DIR`).
-2. Buat kelas yang memenuhi `IntentModel` / `OrderExtractor` di bawah.
-3. Muat di `load_models()`.
-
-Sesuai Playbook: model utama dilatih sendiri dari data DS, bukan model siap pakai
-atau API LLM pihak ketiga.
+1. Latih model lewat `python train.py` -> menghasilkan `ai/artifacts/intent.joblib`.
+2. `load_models()` memuat `SklearnIntent` dan `RuleOrderExtractor`.
 """
 
 import os
@@ -16,9 +10,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from .schemas import ExtractResult, IntentResult, MenuRef
+import joblib
+
+from .extractor import RuleOrderExtractor
+from .preprocess import normalize_text
+from .schemas import ExtractResult, Intent, IntentResult, MenuRef
 
 MODEL_DIR = Path(os.environ.get("AI_MODEL_DIR", Path(__file__).parent.parent / "artifacts"))
+OUT_OF_SCOPE_THRESHOLD = float(os.environ.get("AI_OOS_THRESHOLD", "0.35"))
 
 
 class IntentModel(Protocol):
@@ -27,6 +26,35 @@ class IntentModel(Protocol):
 
 class OrderExtractor(Protocol):
     def extract(self, text: str, menus: list[MenuRef]) -> ExtractResult: ...
+
+
+class SklearnIntent:
+    """Wrapper model klasifikasi intent scikit-learn (TF-IDF + Classifier)."""
+
+    def __init__(self, model_path: Path, oos_threshold: float = OUT_OF_SCOPE_THRESHOLD):
+        self.pipeline = joblib.load(model_path)
+        self.oos_threshold = oos_threshold
+
+    def predict(self, text: str) -> IntentResult:
+        norm = normalize_text(text)
+        if not norm:
+            return IntentResult(intent="di_luar_konteks", confidence=1.0, out_of_scope=True)
+
+        proba = self.pipeline.predict_proba([norm])[0]
+        classes = self.pipeline.classes_
+        best_idx = int(proba.argmax())
+        predicted: Intent = classes[best_idx]
+        confidence = round(float(proba[best_idx]), 4)
+
+        out_of_scope = predicted == "di_luar_konteks" or confidence < self.oos_threshold
+        if out_of_scope and predicted != "di_luar_konteks":
+            predicted = "di_luar_konteks"
+
+        return IntentResult(
+            intent=predicted,
+            confidence=confidence,
+            out_of_scope=out_of_scope,
+        )
 
 
 @dataclass
@@ -41,7 +69,8 @@ class Registry:
 
 def load_models(model_dir: Path = MODEL_DIR) -> Registry:
     registry = Registry()
-    # Contoh setelah T29 selesai:
-    #   if (model_dir / "intent.joblib").exists():
-    #       registry.intent = SklearnIntent(model_dir / "intent.joblib")
+    intent_path = model_dir / "intent.joblib"
+    if intent_path.exists():
+        registry.intent = SklearnIntent(intent_path)
+        registry.extractor = RuleOrderExtractor()
     return registry
