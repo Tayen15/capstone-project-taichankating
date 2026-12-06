@@ -52,6 +52,24 @@ services:
       context: ai
     ports:
       - '8000:8000'
+    environment:
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+
+  bot:
+    profiles: [full]
+    build:
+      context: bot
+    env_file:
+      - path: bot/.env
+        required: false
+    environment:
+      AI_URL: http://ai:8000
+      API_URL: http://api:3000
+    ports:
+      - '8080:8080'
+    depends_on:
+      - ai
 
 volumes:
   pgdata:

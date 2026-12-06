@@ -69,10 +69,23 @@ class OrderDraft(Schema):
     note: str | None = Field(default=None, max_length=300)
 
 
+ExtractEngine = Literal["gemini", "rules"]
+
+
 class ExtractResult(Schema):
     order: OrderDraft | None = Field(description="None kalau tidak ada item yang dikenali")
     unmatched: list[str] = Field(description="Potongan teks yang tidak cocok dengan menu mana pun")
     confidence: float = Field(ge=0, le=1)
+    # Field tambahan T31 (aditif, klien lama boleh mengabaikan).
+    out_of_scope: bool = Field(
+        default=False,
+        description="True kalau pesan tidak berhubungan dengan pemesanan di Taichan Kating; "
+        "bot menolak dengan sopan",
+    )
+    engine: ExtractEngine = Field(
+        default="rules",
+        description="Mesin yang menghasilkan draf: `gemini` atau `rules` (cadangan tanpa LLM)",
+    )
 
 
 class Health(Schema):

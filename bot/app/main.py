@@ -1,0 +1,124 @@
+"""Bot Taichan Kating (T26): webhook WhatsApp Cloud API + Telegram.
+
+Jalankan: uvicorn app.main:app --reload --port 8080 --env-file .env
+"""
+
+from __future__ import annotations
+
+import hmac
+import logging
+
+from fastapi import BackgroundTasks, FastAPI, Query, Request, Response
+
+from . import replies as R
+from . import telegram as tg
+from . import whatsapp as wa
+from .ai_client import HttpAI
+from .backend import build_backend
+from .config import Settings
+from .conversation import Conversation
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("bot")
+
+
+def build_conversation(s: Settings) -> Conversation:
+    return Conversation(
+        ai=HttpAI(s.ai_url, s.http_timeout_s),
+        backend=build_backend(s.backend_mode, s.api_url, s.http_timeout_s),
+        web_url=s.web_url,
+    )
+
+
+def create_app(
+    settings: Settings | None = None,
+    conversation: Conversation | None = None,
+    wa_send=None,
+    tg_send=None,
+) -> FastAPI:
+    s = settings or Settings()
+    convo = conversation or build_conversation(s)
+    if wa_send is None and s.wa_access_token and s.wa_phone_number_id:
+        wa_send = wa.WhatsAppSender(
+            s.wa_access_token, s.wa_phone_number_id, s.wa_graph_version
+        ).send_text
+    if tg_send is None and s.tg_bot_token:
+        tg_send = tg.TelegramSender(s.tg_bot_token).send_text
+    if not s.wa_app_secret:
+        log.warning("WA_APP_SECRET kosong: tanda tangan webhook TIDAK dicek (hanya untuk lokal)")
+
+    app = FastAPI(title="Taichan Kating Bot", version="0.1.0")
+    app.state.conversation = convo
+    wa_dedupe, tg_dedupe = wa.Dedupe(), wa.Dedupe()
+
+    def on_wa(msg: wa.IncomingMessage) -> list[str]:
+        if not msg.text:
+            return [R.NON_TEXT]
+        return convo.handle(f"wa:{msg.wa_id}", "whatsapp", msg.text, wa.customer_label(msg.wa_id))
+
+    @app.get("/health")
+    def health():
+        return {
+            "status": "ok",
+            "backend": s.backend_mode,
+            "whatsapp": wa_send is not None,
+            "telegram": tg_send is not None,
+        }
+
+    @app.get("/webhook/whatsapp")
+    def wa_verify(
+        mode: str = Query("", alias="hub.mode"),
+        token: str = Query("", alias="hub.verify_token"),
+        challenge: str = Query("", alias="hub.challenge"),
+    ):
+        if (
+            mode == "subscribe"
+            and s.wa_verify_token
+            and hmac.compare_digest(token, s.wa_verify_token)
+        ):
+            return Response(challenge, media_type="text/plain")
+        return Response("Verifikasi gagal", status_code=403)
+
+    @app.post("/webhook/whatsapp")
+    async def wa_webhook(request: Request, tasks: BackgroundTasks):
+        body = await request.body()
+        if s.wa_app_secret and not wa.verify_signature(
+            s.wa_app_secret, body, request.headers.get("x-hub-signature-256")
+        ):
+            return Response("Tanda tangan tidak valid", status_code=401)
+        if wa_send is None:
+            log.error("WA_ACCESS_TOKEN / WA_PHONE_NUMBER_ID belum diisi; pesan diabaikan")
+            return {"ok": True}
+        tasks.add_task(wa.handle_payload, wa.loads(body), on_wa, wa_send, wa_dedupe)
+        return {"ok": True}
+
+    def on_tg(update: dict) -> None:
+        msg = tg.parse_update(update)
+        if msg is None or tg_send is None or tg_dedupe.seen(str(msg.update_id)):
+            return
+        try:
+            if not msg.text:
+                out = [R.NON_TEXT]
+            else:
+                out = convo.handle(
+                    f"tg:{msg.chat_id}", "telegram", msg.text, tg.customer_label(msg.chat_id)
+                )
+            for reply in out:
+                tg_send(msg.chat_id, reply)
+        except Exception:
+            log.exception("Gagal memproses update Telegram %s", msg.update_id)
+
+    app.state.on_telegram_update = on_tg
+
+    @app.post("/webhook/telegram")
+    async def tg_webhook(request: Request, tasks: BackgroundTasks):
+        secret = request.headers.get("x-telegram-bot-api-secret-token", "")
+        if not s.tg_webhook_secret or not hmac.compare_digest(secret, s.tg_webhook_secret):
+            return Response("Secret tidak valid", status_code=401)
+        tasks.add_task(on_tg, wa.loads(await request.body()))
+        return {"ok": True}
+
+    return app
+
+
+app = create_app()
