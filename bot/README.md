@@ -14,17 +14,17 @@ WhatsApp / Telegram ─► bot (webhook) ─► ai/ POST /v1/intent
 
 ## Alur percakapan
 
-| Pesan pembeli | Balasan |
-| --- | --- |
-| Sapaan (`halo min`) | Salam + contoh cara pesan |
-| `menu`, tanya menu/harga | Daftar menu + harga dari `GET /v1/menus` |
-| Tanya jam buka | 18.00–23.59 WIB |
-| Pesanan (`crispy 2 pedes, es teh 2, bungkus`) | Ringkasan item, level pedas, jenis pesanan, perkiraan total, minta balas **YA** / **BATAL** |
-| `YA` | `POST /v1/orders` (`source: whatsapp`), balas nomor antrean, kode, total, link `/antrean?order=<id>` |
-| `cek antrean` | Status + jumlah pesanan di depan (`GET /v1/queue/{id}`) |
-| Menu tidak ada (`bakso urat`) | "Maaf, _bakso urat_ tidak ada di menu kami" |
-| Di luar konteks | Ditolak dengan sopan (intent `di_luar_konteks` **atau** Gemini `outOfScope`) |
-| Gambar/stiker/voice note | "Hanya bisa membaca pesan teks" |
+| Pesan pembeli                                 | Balasan                                                                                              |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Sapaan (`halo min`)                           | Salam + contoh cara pesan                                                                            |
+| `menu`, tanya menu/harga                      | Daftar menu + harga dari `GET /v1/menus`                                                             |
+| Tanya jam buka                                | 18.00–23.59 WIB                                                                                      |
+| Pesanan (`crispy 2 pedes, es teh 2, bungkus`) | Ringkasan item, level pedas, jenis pesanan, perkiraan total, minta balas **YA** / **BATAL**          |
+| `YA`                                          | `POST /v1/orders` (`source: whatsapp`), balas nomor antrean, kode, total, link `/antrean?order=<id>` |
+| `cek antrean`                                 | Status + jumlah pesanan di depan (`GET /v1/queue/{id}`)                                              |
+| Menu tidak ada (`bakso urat`)                 | "Maaf, _bakso urat_ tidak ada di menu kami"                                                          |
+| Di luar konteks                               | Ditolak dengan sopan (intent `di_luar_konteks` **atau** Gemini `outOfScope`)                         |
+| Gambar/stiker/voice note                      | "Hanya bisa membaca pesan teks"                                                                      |
 
 Kalau layanan AI mati: pesan error yang jelas. Kalau API utama mati saat konfirmasi: pesanan tetap disimpan sebagai draf, pembeli bisa balas **YA** lagi.
 
@@ -53,7 +53,7 @@ Meta butuh URL **HTTPS publik** untuk webhook. Untuk lokal pakai tunnel, mis. `c
 2. **Create App** → use case **"Connect with customers through WhatsApp"** (tipe Business). Kalau diminta, buat/ pilih Business Portfolio.
 3. Menu **WhatsApp → API Setup**:
    - Salin **Phone number ID** nomor uji → `WA_PHONE_NUMBER_ID`.
-   - Klik **Generate access token** → `WA_ACCESS_TOKEN` (berlaku 24 jam; untuk demo buat token permanen lewat *System User* di Business Settings).
+   - Klik **Generate access token** → `WA_ACCESS_TOKEN` (berlaku 24 jam; untuk demo buat token permanen lewat _System User_ di Business Settings).
    - Di **To**, tambahkan nomor HP penerima uji (maks. 5) dan verifikasi kodenya. Nomor yang belum ditambahkan tidak akan menerima balasan (error `131030`).
 4. **App settings → Basic** → salin **App secret** → `WA_APP_SECRET`.
 5. Buat string acak sendiri untuk `WA_VERIFY_TOKEN`.
@@ -76,14 +76,14 @@ Catatan kuota nomor uji: gratis, penerima maks. 5 nomor terdaftar; bot hanya mem
 
 Lihat [`.env.example`](.env.example). Semua token/secret hanya di `.env` lokal atau env platform deploy, **tidak pernah** di-commit.
 
-| Env | Default | Isi |
-| --- | --- | --- |
-| `AI_URL` | `http://localhost:8000` | Layanan `ai/` |
-| `API_URL` | `http://localhost:3000` | API utama |
-| `BACKEND_MODE` | `mock` | `mock` (memori) atau `http` (API utama, integrasi T35) |
-| `WEB_URL` | `http://localhost:4321` | Untuk link cek antrean |
-| `WA_*` | | Lihat setup WhatsApp |
-| `TG_BOT_TOKEN`, `TG_WEBHOOK_SECRET` | | Telegram |
+| Env                                 | Default                 | Isi                                                    |
+| ----------------------------------- | ----------------------- | ------------------------------------------------------ |
+| `AI_URL`                            | `http://localhost:8000` | Layanan `ai/`                                          |
+| `API_URL`                           | `http://localhost:3000` | API utama                                              |
+| `BACKEND_MODE`                      | `mock`                  | `mock` (memori) atau `http` (API utama, integrasi T35) |
+| `WEB_URL`                           | `http://localhost:4321` | Untuk link cek antrean                                 |
+| `WA_*`                              |                         | Lihat setup WhatsApp                                   |
+| `TG_BOT_TOKEN`, `TG_WEBHOOK_SECRET` |                         | Telegram                                               |
 
 ## Belum dikerjakan (T35, bersama Irfan)
 
