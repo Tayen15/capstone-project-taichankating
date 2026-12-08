@@ -48,6 +48,15 @@ API_DOWN = (
     "Balas *YA* lagi beberapa saat lagi untuk mencoba ulang, atau *BATAL*."
 )
 
+MENU_DOWN = "Maaf kak, daftar menu belum bisa diambil sekarang. Coba lagi beberapa menit lagi ya 🙏"
+
+NOTHING_TO_CONFIRM = "Belum ada pesanan yang menunggu konfirmasi kak. Mau pesan apa? 😊"
+
+DRAFT_EXPIRED = (
+    "Ringkasan pesanan sebelumnya sudah kedaluwarsa, jadi belum dipesan. "
+    "Kirim ulang pesanannya ya kak."
+)
+
 NON_TEXT = "Maaf kak, untuk sekarang aku hanya bisa membaca pesan teks ya."
 
 CANCELLED = "Oke kak, pesanan dibatalkan. Kalau mau pesan lagi tinggal ketik menunya ya."

@@ -26,6 +26,8 @@ WhatsApp / Telegram ─► bot (webhook) ─► ai/ POST /v1/intent
 | Di luar konteks                               | Ditolak dengan sopan (intent `di_luar_konteks` **atau** Gemini `outOfScope`)                         |
 | Gambar/stiker/voice note                      | "Hanya bisa membaca pesan teks"                                                                      |
 
+Draf pesanan kedaluwarsa setelah 20 menit (`PENDING_TTL_S`), jadi "ok" yang dikirim belakangan tidak membuat pesanan. Pesan dari satu chat diproses berurutan, jadi "ya" dua kali tidak membuat pesanan dobel.
+
 Kalau layanan AI mati: pesan error yang jelas. Kalau API utama mati saat konfirmasi: pesanan tetap disimpan sebagai draf, pembeli bisa balas **YA** lagi.
 
 Nama di antrean memakai `WA ••1234` (4 digit terakhir), bukan nama profil/nomor lengkap, supaya tidak menyimpan data pribadi.
@@ -57,11 +59,12 @@ Meta butuh URL **HTTPS publik** untuk webhook. Untuk lokal pakai tunnel, mis. `c
    - Di **To**, tambahkan nomor HP penerima uji (maks. 5) dan verifikasi kodenya. Nomor yang belum ditambahkan tidak akan menerima balasan (error `131030`).
 4. **App settings → Basic** → salin **App secret** → `WA_APP_SECRET`.
 5. Buat string acak sendiri untuk `WA_VERIFY_TOKEN`.
-6. Jalankan bot + tunnel, lalu di **WhatsApp → Configuration → Webhook**:
+6. Webhook menolak semua POST (401) kalau `WA_APP_SECRET` kosong. Untuk uji lokal tanpa secret, set `WA_SKIP_SIGNATURE=1` (jangan di deploy).
+7. Jalankan bot + tunnel, lalu di **WhatsApp → Configuration → Webhook**:
    - Callback URL: `https://<url-tunnel-atau-deploy>/webhook/whatsapp`
    - Verify token: sama dengan `WA_VERIFY_TOKEN` → **Verify and save**.
    - **Webhook fields** → subscribe **messages**.
-7. Kirim chat dari HP yang sudah didaftarkan ke nomor uji. Balasan muncul dalam beberapa detik.
+8. Kirim chat dari HP yang sudah didaftarkan ke nomor uji. Balasan muncul dalam beberapa detik.
 
 Catatan kuota nomor uji: gratis, penerima maks. 5 nomor terdaftar; bot hanya membalas pesan pembeli (dalam jendela 24 jam), jadi tidak perlu template pesan.
 
@@ -82,6 +85,8 @@ Lihat [`.env.example`](.env.example). Semua token/secret hanya di `.env` lokal a
 | `API_URL`                           | `http://localhost:3000` | API utama                                              |
 | `BACKEND_MODE`                      | `mock`                  | `mock` (memori) atau `http` (API utama, integrasi T35) |
 | `WEB_URL`                           | `http://localhost:4321` | Untuk link cek antrean                                 |
+| `AI_TIMEOUT_S`                      | `20`                    | Timeout ke `ai/`, harus > `GEMINI_TIMEOUT_S`           |
+| `PENDING_TTL_S`                     | `1200`                  | Umur draf pesanan sebelum kedaluwarsa                  |
 | `WA_*`                              |                         | Lihat setup WhatsApp                                   |
 | `TG_BOT_TOKEN`, `TG_WEBHOOK_SECRET` |                         | Telegram                                               |
 

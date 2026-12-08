@@ -24,9 +24,10 @@ log = logging.getLogger("bot")
 
 def build_conversation(s: Settings) -> Conversation:
     return Conversation(
-        ai=HttpAI(s.ai_url, s.http_timeout_s),
+        ai=HttpAI(s.ai_url, s.ai_timeout_s),
         backend=build_backend(s.backend_mode, s.api_url, s.http_timeout_s),
         web_url=s.web_url,
+        pending_ttl_s=s.pending_ttl_s,
     )
 
 
@@ -45,7 +46,10 @@ def create_app(
     if tg_send is None and s.tg_bot_token:
         tg_send = tg.TelegramSender(s.tg_bot_token).send_text
     if not s.wa_app_secret:
-        log.warning("WA_APP_SECRET kosong: tanda tangan webhook TIDAK dicek (hanya untuk lokal)")
+        if s.wa_skip_signature:
+            log.warning("WA_SKIP_SIGNATURE=1: tanda tangan webhook TIDAK dicek (hanya untuk lokal)")
+        else:
+            log.error("WA_APP_SECRET kosong: semua POST /webhook/whatsapp akan ditolak (401)")
 
     app = FastAPI(title="Taichan Kating Bot", version="0.1.0")
     app.state.conversation = convo
@@ -82,9 +86,13 @@ def create_app(
     @app.post("/webhook/whatsapp")
     async def wa_webhook(request: Request, tasks: BackgroundTasks):
         body = await request.body()
-        if s.wa_app_secret and not wa.verify_signature(
-            s.wa_app_secret, body, request.headers.get("x-hub-signature-256")
-        ):
+        if s.wa_app_secret:
+            signed = wa.verify_signature(
+                s.wa_app_secret, body, request.headers.get("x-hub-signature-256")
+            )
+        else:
+            signed = s.wa_skip_signature  # fail closed kecuali eksplisit untuk lokal
+        if not signed:
             return Response("Tanda tangan tidak valid", status_code=401)
         if wa_send is None:
             log.error("WA_ACCESS_TOKEN / WA_PHONE_NUMBER_ID belum diisi; pesan diabaikan")

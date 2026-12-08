@@ -14,6 +14,8 @@ from __future__ import annotations
 import logging
 import re
 import threading
+import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -70,7 +72,17 @@ STATUS_TEXT = {
 @dataclass
 class ChatState:
     pending: dict | None = None  # draf OrderCreate menunggu konfirmasi
+    pending_at: float = 0.0  # time.monotonic() saat draf dibuat
+    draft_id: str | None = None  # calon idempotency key untuk POST /v1/orders (T35)
     last_order_id: str | None = None
+    # Satu pesan per chat diproses berurutan: "ya" dua kali cepat tidak membuat pesanan dobel.
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def set_pending(self, order: dict) -> None:
+        self.pending, self.pending_at, self.draft_id = order, time.monotonic(), str(uuid.uuid4())
+
+    def clear_pending(self) -> None:
+        self.pending, self.pending_at, self.draft_id = None, 0.0, None
 
 
 @dataclass
@@ -80,6 +92,8 @@ class Conversation:
     web_url: str
     # Hook link bayar sandbox (T35, Midtrans/Xendit). None = belum ada.
     payment_link: Callable[[dict], str | None] = lambda order: None
+    # Draf yang tidak dikonfirmasi dalam waktu ini dianggap batal (default 20 menit).
+    pending_ttl_s: float = 20 * 60
     _states: dict[str, ChatState] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -90,16 +104,28 @@ class Conversation:
     # ---- entry point -------------------------------------------------------------------
     def handle(self, chat_key: str, source: str, text: str, customer_label: str) -> list[str]:
         st = self.state(chat_key)
+        with st.lock:
+            return self._handle(st, source, text, customer_label)
+
+    def _handle(self, st: ChatState, source: str, text: str, customer_label: str) -> list[str]:
         norm = _norm(text)
         if not norm:
             return [R.NOT_UNDERSTOOD]
+
+        expired = False
+        if st.pending is not None and time.monotonic() - st.pending_at > self.pending_ttl_s:
+            st.clear_pending()
+            expired = True
 
         if st.pending is not None:
             if norm in YES:
                 return self._confirm(st, source, customer_label)
             if norm in NO:
-                st.pending = None
+                st.clear_pending()
                 return [R.CANCELLED]
+        elif norm in YES or norm in NO:
+            # Balasan "ya"/"ok" tanpa draf aktif tidak boleh membuat pesanan.
+            return [R.DRAFT_EXPIRED if expired else R.NOTHING_TO_CONFIRM]
 
         # Perintah cepat tanpa memanggil AI.
         if norm in {"menu", "daftar menu", "harga", "list menu"}:
@@ -136,7 +162,7 @@ class Conversation:
         try:
             return R.menu_list(self._menus())
         except BackendError:
-            return R.API_DOWN.split(" Balas")[0]
+            return R.MENU_DOWN
 
     def _queue_text(self, st: ChatState) -> str:
         if not st.last_order_id:
@@ -160,7 +186,7 @@ class Conversation:
             menus = self._menus()
         except BackendError as exc:
             log.error("Menu tidak bisa diambil: %s", exc)
-            return [R.AI_DOWN]
+            return [R.MENU_DOWN]
         try:
             res = self.ai.extract_order(text, menus)
         except AIError as exc:
@@ -175,7 +201,7 @@ class Conversation:
                 return [_unmatched_text(unmatched) + "\n\nKetik _menu_ untuk lihat yang tersedia."]
             return [R.NOT_UNDERSTOOD]
 
-        st.pending = order
+        st.set_pending(order)
         summary = _summary(order, {m["id"]: m for m in menus})
         if unmatched and res.get("engine") == "gemini":
             summary += "\n\n" + _unmatched_text(unmatched)
@@ -191,18 +217,20 @@ class Conversation:
         }
         if draft.get("note"):
             payload["note"] = draft["note"]
+        # TODO(T35): kirim st.draft_id sebagai idempotency key kalau API sudah mendukung, supaya
+        # "YA" ulang setelah timeout (padahal API sudah menyimpan) tidak membuat pesanan baru.
         try:
             order = self.backend.create_order(payload)
         except BackendError as exc:
             if exc.code == "MENU_UNAVAILABLE":
-                st.pending = None
+                st.clear_pending()
                 ids = ", ".join((exc.details or {}).get("menuIds", []))
                 msg = f"Maaf kak, menu {ids} sedang tidak tersedia. Silakan pilih menu lain ya."
                 return [msg + "\n\n" + self._menu_text()]
             log.error("Gagal membuat pesanan: %s %s", exc.code, exc.message)
             return [R.API_DOWN]
 
-        st.pending = None
+        st.clear_pending()
         st.last_order_id = order["id"]
         lines = [
             "Pesanan diterima! 🎉",

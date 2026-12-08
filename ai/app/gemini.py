@@ -138,10 +138,13 @@ class GeminiError(RuntimeError):
 GenerateFn = Callable[[str, str, dict], str]
 
 
+_DATA_TAG = re.compile(r"<\s*/?\s*(pesan_pembeli|katalog)\s*>", re.I)
+
+
 def build_user_prompt(text: str, menus: list[MenuRef]) -> str:
     catalog = [{"id": m.id, "name": m.name, "category": m.category} for m in menus]
     # Tutup tag di dalam teks pembeli supaya tidak bisa "keluar" dari blok data.
-    safe_text = text.replace("</pesan_pembeli>", "").strip()
+    safe_text = _DATA_TAG.sub("", text).strip()
     return (
         f"<katalog>\n{json.dumps(catalog, ensure_ascii=False)}\n</katalog>\n\n"
         f"<pesan_pembeli>\n{safe_text}\n</pesan_pembeli>"

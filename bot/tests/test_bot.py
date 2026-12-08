@@ -282,3 +282,88 @@ def test_telegram_webhook():
     )
     assert res.status_code == 200
     assert sent[0][0] == "99" and "Taichan Crispy" in sent[0][1]
+
+
+# ---- perbaikan dari review PR 10 -------------------------------------------------------
+
+
+def test_double_yes_creates_only_one_order():
+    backend = MockBackend()
+    c = convo(FakeAI(extract=CRISPY_BUNGKUS), backend)
+    say(c, "crispy 2")
+    assert "Pesanan diterima" in say(c, "ya")
+    assert "Belum ada pesanan yang menunggu" in say(c, "ya")
+    assert len(backend.orders) == 1
+
+
+def test_concurrent_yes_is_serialized_per_chat():
+    import threading
+
+    backend = MockBackend()
+    c = convo(FakeAI(extract=CRISPY_BUNGKUS), backend)
+    say(c, "crispy 2")
+    threads = [threading.Thread(target=say, args=(c, "ya")) for _ in range(5)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert len(backend.orders) == 1
+
+
+def test_expired_draft_is_not_ordered(monkeypatch):
+    import app.conversation as conv
+
+    backend = MockBackend()
+    c = convo(FakeAI(extract=CRISPY_BUNGKUS), backend)
+    now = [1000.0]
+    monkeypatch.setattr(conv.time, "monotonic", lambda: now[0])
+    say(c, "crispy 2")
+    now[0] += c.pending_ttl_s + 1
+    assert "kedaluwarsa" in say(c, "ok")
+    assert backend.orders == {}
+
+
+def test_yes_without_draft_does_not_call_ai():
+    ai = FakeAI(extract=CRISPY_BUNGKUS)
+    assert "Belum ada pesanan" in say(convo(ai), "gas")
+    assert ai.extract_calls == 0
+
+
+def test_menu_down_message_is_not_about_orders():
+    class MenuDown(MockBackend):
+        def list_menus(self):
+            raise BackendError(503, "API_UNREACHABLE", "x")
+
+    ai = FakeAI(intent={"intent": "tanya_menu", "outOfScope": False}, extract=CRISPY_BUNGKUS)
+    c = convo(ai, MenuDown())
+    assert "daftar menu belum bisa diambil" in say(c, "menu apa aja")
+    assert "daftar menu belum bisa diambil" in say(c, "crispy 2")
+
+
+def test_webhook_fails_closed_without_app_secret():
+    sent: list = []
+    app = create_app(
+        Settings(wa_verify_token="vt", wa_app_secret=""),
+        conversation=convo(FakeAI(extract=CRISPY_BUNGKUS)),
+        wa_send=lambda to, body: sent.append(body),
+    )
+    res = TestClient(app).post("/webhook/whatsapp", json=WA_PAYLOAD)
+    assert res.status_code == 401 and sent == []
+
+    app = create_app(
+        Settings(wa_verify_token="vt", wa_app_secret="", wa_skip_signature=True),
+        conversation=convo(FakeAI(extract=CRISPY_BUNGKUS)),
+        wa_send=lambda to, body: sent.append(body),
+    )
+    assert TestClient(app).post("/webhook/whatsapp", json=WA_PAYLOAD).status_code == 200
+    assert sent
+
+
+def test_telegram_ignores_edited_message_and_keeps_url_underscores():
+    from app.telegram import parse_update, plain
+
+    assert (
+        parse_update({"update_id": 1, "edited_message": {"chat": {"id": 1}, "text": "ya"}}) is None
+    )
+    out = plain("Ketik _menu_ ya. Pantau: https://web.test/antrean?order=a_b_c *Total*")
+    assert out == "Ketik menu ya. Pantau: https://web.test/antrean?order=a_b_c Total"

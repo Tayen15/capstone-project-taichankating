@@ -9,6 +9,7 @@ Dua cara menjalankan:
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 
 import httpx
@@ -24,7 +25,8 @@ class TgMessage:
 
 
 def parse_update(update: dict) -> TgMessage | None:
-    msg = update.get("message") or update.get("edited_message")
+    # edited_message sengaja diabaikan: mengedit pesan lama jadi "ya" tidak boleh mengonfirmasi.
+    msg = update.get("message")
     if not msg or "chat" not in msg:
         return None
     return TgMessage(update.get("update_id", 0), msg["chat"]["id"], msg.get("text"))
@@ -36,7 +38,11 @@ def customer_label(chat_id: int) -> str:
 
 def plain(text: str) -> str:
     """Telegram dikirim tanpa parse_mode; buang penanda *tebal* / _miring_ gaya WhatsApp."""
-    return text.replace("*", "").replace("_", " ").replace("  ", " ")
+    # Hanya buang _miring_ yang membungkus kata; "_" di dalam URL/teks pembeli tetap utuh.
+    return _ITALIC.sub(r"\1", text.replace("*", ""))
+
+
+_ITALIC = re.compile(r"(?<![\w/])_([^_\n]+?)_(?![\w/])")
 
 
 class TelegramSender:
