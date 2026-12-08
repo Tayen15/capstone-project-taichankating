@@ -10,6 +10,18 @@ Kontrak: [`docs/api-contract.md#layanan-ai`](../docs/api-contract.md#layanan-ai-
 - **Serving FastAPI (T30)**: `app/models.py` memuat `SklearnIntent` (`artifacts/intent.joblib`) dan `RuleOrderExtractor` (`app/extractor.py`). `/health` mengembalikan `200` (`modelLoaded: true`).
 - **Ekstraksi pesanan Gen AI (T31)**: `app/gemini.py`. Kalau `GEMINI_API_KEY` diisi, `/v1/extract-order` memakai Gemini (prompt terstruktur + structured output JSON), lalu hasilnya divalidasi ulang terhadap katalog. Kalau Gemini gagal, timeout, atau kuota habis, otomatis kembali ke `RuleOrderExtractor` (`engine: "rules"`), jadi pesanan tidak hilang.
 
+## Perbandingan model intent (T25 & T29)
+
+Semua model memakai fitur TF-IDF yang sama dan dinilai dengan metrik yang sama (F1-macro) pada data uji yang sama (split 80/20, 210 sampel, 7 intent). Detail dan classification report: [`artifacts/model_comparison.md`](artifacts/model_comparison.md).
+
+| Model | CV F1-Macro | Test Accuracy | Test F1-Macro | Latency (ms/sampel) |
+| --- | ---: | ---: | ---: | ---: |
+| **TF-IDF + LogisticRegression (dipilih)** | 0.8877 | 0.9762 | **0.9760** | 0.055 |
+| TF-IDF + CalibratedLinearSVC | 0.8954 | 0.9524 | 0.9495 | 0.158 |
+| TF-IDF + ComplementNB | 0.8381 | 0.8571 | 0.8485 | 0.030 |
+
+Alasan pemilihan: F1-macro uji tertinggi dengan latensi rendah, dan menghasilkan probabilitas yang dipakai sebagai ambang `di_luar_konteks` (`AI_OOS_THRESHOLD`).
+
 ## Ekstraksi pesanan dengan Gemini (T31)
 
 Peran Gemini di sini adalah **fitur tambahan generatif** (checklist Gen AI). Model utama tetap model intent yang dilatih tim.
