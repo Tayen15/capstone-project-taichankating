@@ -1,14 +1,13 @@
 import { BUSINESS_TIMEZONE } from './domain.ts'
 
-const rupiah = new Intl.NumberFormat('id-ID', {
-  style: 'currency',
-  currency: 'IDR',
-  maximumFractionDigits: 0,
-})
+/** Pemisah ribuan titik, ditulis manual supaya hasilnya sama di semua runtime (ICU berbeda-beda). */
+function groupThousands(value: number): string {
+  return String(Math.abs(Math.round(value))).replace(/\B(?=(\d{3})+(?!\d))/g, '.')
+}
 
-/** 25000 -> "Rp 25.000" */
+/** 25000 -> "Rp 25.000", -5000 -> "-Rp 5.000" */
 export function formatRupiah(value: number): string {
-  return rupiah.format(value).replace(/\s/g, ' ')
+  return `${value < 0 ? '-' : ''}Rp ${groupThousands(value)}`
 }
 
 /** Ringkas untuk sumbu grafik: 1250000 -> "1,3 jt" */

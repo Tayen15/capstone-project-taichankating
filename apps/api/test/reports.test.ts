@@ -1,75 +1,106 @@
 /**
- * Validasi T36/T37: angka rekap dari API harus sama dengan acuan di test/fixtures/*.csv
- * (hasil notebook DS versi CSV) saat database diisi data sintetis yang sama (apps/api/seed).
+ * Angka laporan harus sama persis dengan view SQL (`v_daily_sales`, `v_menu_sales_daily`) yang juga
+ * dipakai layanan analytics ds/api, diuji di atas 2.600 pesanan dummy `taichan_kating_full.sql`.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import type { Database } from '../src/db/client.ts'
-import { seedOrders } from '../src/db/seed.ts'
-import { getDailyReport, getSalesSummary } from '../src/modules/reports/service.ts'
-import { createTestDb } from './helpers.ts'
+import { sql } from 'drizzle-orm'
+import { rowsOf } from '../src/db/client.ts'
+import { createTestApp } from './helpers.ts'
 
-let db: Database
-let close: () => Promise<void>
-
-async function readCsv(path: string) {
-  const text = await Bun.file(new URL(`./fixtures/${path}`, import.meta.url)).text()
-  const [header, ...lines] = text.trim().split(/\r?\n/)
-  const keys = header!.split(',')
-  return lines.map((line) => Object.fromEntries(line.split(',').map((v, i) => [keys[i]!, v])))
+let t: Awaited<ReturnType<typeof createTestApp>>
+let owner: string
+type DailyRow = {
+  d: string
+  transaction_count: number
+  total_sales: number
+  trx_cashier: number
+  trx_whatsapp: number
+  trx_qr_table: number
+  total_cash: number
+  total_qris: number
+  total_gateway: number
 }
+let views: DailyRow[]
 
 beforeAll(async () => {
-  ;({ db, close } = await createTestDb())
-  const result = await seedOrders(db)
-  expect(result.orders).toBeGreaterThan(2000)
+  t = await createTestApp({ dummy: true })
+  owner = await t.login('owner')
+  views = rowsOf<DailyRow>(
+    await t.db.execute(sql`
+      SELECT business_date::text AS d, transaction_count, total_sales::int AS total_sales, trx_cashier,
+             trx_whatsapp, trx_qr_table, total_cash::int AS total_cash, total_qris::int AS total_qris,
+             total_gateway::int AS total_gateway
+      FROM v_daily_sales ORDER BY 1`),
+  )
 }, 60_000)
-afterAll(() => close())
+afterAll(() => t.close())
 
-describe('reports match fixture output', () => {
-  test('daily recap equals fixtures/rekap_harian.csv for every day', async () => {
-    const expected = await readCsv('rekap_harian.csv')
-    expect(expected.length).toBeGreaterThan(50)
-    for (const row of expected) {
-      const report = await getDailyReport(db, row.tanggal!)
-      expect(report.totals.paidOrders).toBe(Number(row.pesanan))
-      expect(report.totals.revenue).toBe(Number(row.penjualan))
-      expect(report.totals.averageTransaction).toBe(Math.round(Number(row.rata_rata_transaksi)))
+describe('reports match v_daily_sales', () => {
+  test('dummy data is loaded (84 days, Rp115.443.000)', () => {
+    expect(views.length).toBe(84)
+    expect(views.reduce((s, v) => s + v.total_sales, 0)).toBe(115_443_000)
+  })
+
+  test('daily report equals the view for sampled days', async () => {
+    for (const v of [views[0]!, views[40]!, views.at(-1)!]) {
+      const res = await t.req('GET', `/v1/reports/daily?date=${v.d}`, { token: owner })
+      expect(res.status).toBe(200)
+      const r = res.body
+      expect(r.totals.transactions).toBe(v.transaction_count)
+      expect(r.totals.revenue).toBe(v.total_sales)
+      const src = Object.fromEntries(r.bySource.map((b: any) => [b.key, b.transactions]))
+      expect(src).toEqual({
+        cashier: v.trx_cashier,
+        whatsapp: v.trx_whatsapp,
+        qr_table: v.trx_qr_table,
+      })
+      const pay = Object.fromEntries(r.byPaymentMethod.map((b: any) => [b.key, b.revenue]))
+      expect(pay).toEqual({
+        cash: v.total_cash,
+        qris_manual: v.total_qris,
+        gateway: v.total_gateway,
+      })
+      expect(r.byMenu.reduce((s: number, m: any) => s + m.revenue, 0)).toBe(v.total_sales)
     }
   })
 
-  test('menu sales over full range equal fixtures/penjualan_per_menu.csv', async () => {
-    const expected = await readCsv('penjualan_per_menu.csv')
-    const summary = await getSalesSummary(db, { from: '2026-10-05', to: '2026-11-30' })
-    const top = new Map(summary.topMenus.map((m) => [m.menuName, m]))
-    for (const row of expected.slice(0, 10)) {
-      expect(top.get(row.menu_name!)?.quantity).toBe(Number(row.porsi))
-      expect(top.get(row.menu_name!)?.revenue).toBe(Number(row.penjualan))
-    }
+  test('summary over the whole period equals the view and menu view', async () => {
+    const from = views[0]!.d
+    const to = views.at(-1)!.d
+    const res = await t.req('GET', `/v1/reports/summary?from=${from}&to=${to}`, { token: owner })
+    expect(res.status).toBe(200)
+    expect(res.body.totals.revenue).toBe(115_443_000)
+    expect(res.body.totals.transactions).toBe(2501)
+    expect(res.body.totals.activeDays).toBe(84)
+    expect(res.body.daily.length).toBe(84)
+    const [menu] = rowsOf<{ name: string; qty: number; revenue: number }>(
+      await t.db.execute(sql`
+        SELECT menu_name AS name, sum(qty_sold)::int AS qty, sum(revenue)::int AS revenue
+        FROM v_menu_sales_daily GROUP BY 1 ORDER BY revenue DESC LIMIT 1`),
+    )
+    expect(res.body.topMenus[0]).toMatchObject({
+      menuName: menu!.name,
+      quantity: menu!.qty,
+      revenue: menu!.revenue,
+    })
   })
 
-  test('average orders per hour equal fixtures/pesanan_per_jam.csv', async () => {
-    const expected = await readCsv('pesanan_per_jam.csv')
-    const summary = await getSalesSummary(db, { from: '2026-10-05', to: '2026-11-30' })
-    for (const row of expected) {
-      const bucket = summary.byHour.find((b) => b.hour === Number(row.jam))
-      expect(bucket?.avgOrdersPerDay).toBeCloseTo(Number(row.rata_rata_pesanan), 1)
-    }
+  test('summary defaults to the last 30 days that have data and compares with the period before', async () => {
+    const res = await t.req('GET', '/v1/reports/summary', { token: owner })
+    expect(res.body.range).toEqual({ from: '2026-10-25', to: '2026-11-23', days: 30 })
+    expect(res.body.previousRange).toEqual({ from: '2026-09-25', to: '2026-10-24' })
+    expect(res.body.totals.revenue).toBe(38_966_000)
+    expect(res.body.totals.previousRevenue).toBe(45_366_000)
+    expect(res.body.totals.revenueGrowth).toBe(-14.1)
   })
 
-  test('summary totals are consistent with daily series', async () => {
-    const summary = await getSalesSummary(db, { from: '2026-11-01', to: '2026-11-30' })
-    expect(summary.range.days).toBe(30)
-    expect(summary.daily).toHaveLength(30)
-    const sum = summary.daily.reduce((s, d) => s + d.revenue, 0)
-    expect(summary.totals.revenue).toBe(sum)
-    expect(summary.weekly.reduce((s, w) => s + w.revenue, 0)).toBe(sum)
-    expect(summary.totals.previousRevenue).toBeGreaterThan(0)
-    expect(summary.totals.revenueGrowth).not.toBeNull()
-  })
-
-  test('default range ends at the last day with data', async () => {
-    const summary = await getSalesSummary(db, {})
-    expect(summary.dataRange).toEqual({ from: '2026-10-05', to: '2026-11-30' })
-    expect(summary.range).toEqual({ from: '2026-11-01', to: '2026-11-30', days: 30 })
+  test('cashiers see the daily recap but not the owner dashboard', async () => {
+    const kasir = await t.login('kasir1')
+    expect((await t.req('GET', '/v1/reports/daily', { token: kasir })).status).toBe(200)
+    expect((await t.req('GET', '/v1/reports/summary', { token: kasir })).status).toBe(403)
+    const bad = await t.req('GET', '/v1/reports/summary?from=2026-11-10&to=2026-11-01', {
+      token: owner,
+    })
+    expect(bad.body.error.code).toBe('INVALID_RANGE')
   })
 })

@@ -1,375 +1,303 @@
 /**
- * Skema database. Nama tabel dan kolom mengikuti ERD back-end (T14) dan
- * apps/api/seed/DATA_DICTIONARY.md supaya data DS bisa langsung di-seed.
+ * Skema database untuk query bertipe (Drizzle).
  *
- * Ubah skema -> `bun run db:generate` -> commit file baru di apps/api/drizzle/.
+ * Sumber kebenaran DDL adalah `drizzle/0000_taichan_schema.sql` (asal: `taichan_kating_full.sql`):
+ * tabel, CHECK, index parsial, trigger, fungsi transaksi (`create_order`, `apply_payment_event`, …),
+ * dan view. File ini mencerminkan tabel & kolomnya supaya service bisa membaca data dengan tipe.
+ *
+ * Konvensi skema:
+ * - Tidak ada kolom `status`. Tahapan = kolom `*_at` (NULL = belum terjadi). Status diturunkan
+ *   oleh `deriveOrderStatus` / `derivePaymentStatus` di `@taichan/shared`.
+ * - Semua penulisan bisnis lewat fungsi SQL (lihat `src/db/sql.ts`), bukan INSERT/UPDATE langsung,
+ *   supaya aturan urutan tahapan, stok, nomor antrean, dan pembayaran dijaga di satu tempat.
+ *
+ * Ubah skema: tulis migrasi SQL baru (`bun run db:generate -- --custom`), lalu sesuaikan file ini.
  */
-import {
-  CHAT_INTENTS,
-  CHECKOUT_STATUSES,
-  GATEWAY_PAYMENT_STATUSES,
-  MENU_CATEGORIES,
-  ORDER_SOURCES,
-  ORDER_STATUSES,
-  ORDER_TYPES,
-  PAYMENT_EVENT_RESULTS,
-  PAYMENT_EVENT_SOURCES,
-  PAYMENT_METHODS,
-  PAYMENT_STATUSES,
-  SPICE_LEVELS,
-  USER_ROLES,
-  WA_DIRECTIONS,
-  type SpiceLevel,
-  type TakeawayCondiment,
-} from '@taichan/shared'
-import { relations, sql } from 'drizzle-orm'
+import { sql } from 'drizzle-orm'
 import {
   boolean,
-  check,
   date,
-  doublePrecision,
   index,
   integer,
   jsonb,
-  pgEnum,
+  numeric,
   pgTable,
-  serial,
+  pgView,
+  primaryKey,
+  smallint,
   text,
   timestamp,
   uniqueIndex,
   uuid,
+  varchar,
 } from 'drizzle-orm/pg-core'
 
-export const menuCategory = pgEnum('menu_category', MENU_CATEGORIES)
-export const orderSource = pgEnum('order_source', ORDER_SOURCES)
-export const orderType = pgEnum('order_type', ORDER_TYPES)
-export const orderStatus = pgEnum('order_status', ORDER_STATUSES)
-export const paymentMethod = pgEnum('payment_method', PAYMENT_METHODS)
-export const paymentStatus = pgEnum('payment_status', PAYMENT_STATUSES)
-export const spiceLevel = pgEnum('spice_level', SPICE_LEVELS)
-export const userRole = pgEnum('user_role', USER_ROLES)
-export const checkoutStatus = pgEnum('checkout_status', CHECKOUT_STATUSES)
-export const gatewayPaymentStatus = pgEnum('gateway_payment_status', GATEWAY_PAYMENT_STATUSES)
-export const paymentEventSource = pgEnum('payment_event_source', PAYMENT_EVENT_SOURCES)
-export const paymentEventResult = pgEnum('payment_event_result', PAYMENT_EVENT_RESULTS)
-export const waDirection = pgEnum('wa_direction', WA_DIRECTIONS)
-export const chatIntent = pgEnum('chat_intent', CHAT_INTENTS)
+const tz = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' })
+const uuidv7 = sql`uuidv7()`
 
-const timestamps = {
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp('updated_at', { withTimezone: true })
-    .notNull()
-    .defaultNow()
-    .$onUpdate(() => new Date()),
-}
-
-export const menus = pgTable(
-  'menus',
-  {
-    /** `M01`..`M13`, sama dengan seed/menus.csv */
-    id: text('id').primaryKey(),
-    name: text('name').notNull(),
-    category: menuCategory('category').notNull(),
-    price: integer('price').notNull(),
-    isActive: boolean('is_active').notNull().default(true),
-    ...timestamps,
-  },
-  (t) => [check('menus_price_non_negative', sql`${t.price} >= 0`)],
-)
-
-export type TakeawayChecklist = Partial<Record<TakeawayCondiment, boolean>>
-
-export const orders = pgTable(
-  'orders',
-  {
-    id: uuid('id').primaryKey().defaultRandom(),
-    /** Kode yang dibaca manusia: `TK-20261204-007`. Data seed memakai `ORD-00001`. */
-    code: text('code').notNull().unique(),
-    /** Tanggal bisnis (WIB). Nomor antrean mulai dari 1 tiap tanggal. */
-    businessDate: date('business_date', { mode: 'string' }).notNull(),
-    queueNumber: integer('queue_number').notNull(),
-    customerName: text('customer_name'),
-    source: orderSource('order_source').notNull().default('kasir'),
-    type: orderType('order_type').notNull(),
-    status: orderStatus('status').notNull().default('antre'),
-    paymentStatus: paymentStatus('payment_status').notNull().default('belum_bayar'),
-    /** Rupiah. Selalu = jumlah subtotal order_items, dihitung server dari harga menu. */
-    totalPrice: integer('total_price').notNull(),
-    note: text('note'),
-    /** Hanya untuk bungkus / pickup_gojek. */
-    takeawayChecklist: jsonb('takeaway_checklist').$type<TakeawayChecklist>(),
-    ...timestamps,
-  },
-  (t) => [
-    uniqueIndex('orders_business_date_queue_number_uq').on(t.businessDate, t.queueNumber),
-    index('orders_business_date_status_idx').on(t.businessDate, t.status),
-    check('orders_total_non_negative', sql`${t.totalPrice} >= 0`),
-  ],
-)
-
-/** ERD: order_details */
-export const orderItems = pgTable(
-  'order_items',
-  {
-    id: serial('id').primaryKey(),
-    orderId: uuid('order_id')
-      .notNull()
-      .references(() => orders.id, { onDelete: 'cascade' }),
-    menuId: text('menu_id')
-      .notNull()
-      .references(() => menus.id),
-    /** Snapshot nama menu saat dipesan. */
-    menuName: text('menu_name').notNull(),
-    quantity: integer('quantity').notNull(),
-    /** Snapshot harga satuan saat dipesan. */
-    price: integer('price').notNull(),
-    subtotal: integer('subtotal').notNull(),
-    spiceLevel: spiceLevel('spice_level'),
-    sambalDipisah: boolean('sambal_dipisah').notNull().default(false),
-    note: text('note'),
-    stockReserved: boolean('stock_reserved').notNull().default(false),
-  },
-  (t) => [
-    index('order_items_order_id_idx').on(t.orderId),
-    index('order_items_menu_id_idx').on(t.menuId),
-    check('order_items_quantity_positive', sql`${t.quantity} > 0`),
-  ],
-)
-
-export const payments = pgTable(
-  'payments',
-  {
-    id: uuid('id').primaryKey().defaultRandom(),
-    orderId: uuid('order_id')
-      .notNull()
-      .references(() => orders.id, { onDelete: 'cascade' }),
-    method: paymentMethod('method').notNull(),
-    amount: integer('amount').notNull(),
-    /** Referensi transaksi dari payment gateway sandbox (T18), kalau ada. */
-    reference: text('reference'),
-    paidAt: timestamp('paid_at', { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [uniqueIndex('payments_order_id_uq').on(t.orderId)],
-)
-
-export const menusRelations = relations(menus, ({ many }) => ({
-  orderItems: many(orderItems),
-}))
-
-export const ordersRelations = relations(orders, ({ many, one }) => ({
-  items: many(orderItems),
-  payment: one(payments, { fields: [orders.id], references: [payments.orderId] }),
-}))
-
-export const orderItemsRelations = relations(orderItems, ({ one }) => ({
-  order: one(orders, { fields: [orderItems.orderId], references: [orders.id] }),
-  menu: one(menus, { fields: [orderItems.menuId], references: [menus.id] }),
-}))
-
-export const paymentsRelations = relations(payments, ({ one }) => ({
-  order: one(orders, { fields: [payments.orderId], references: [orders.id] }),
-}))
+// ------------------------------------------------------------------ master
 
 export const users = pgTable(
   'users',
   {
-    id: uuid('id').primaryKey().defaultRandom(),
-    username: text('username').notNull().unique(),
-    fullName: text('full_name').notNull(),
+    userId: uuid('user_id').primaryKey().default(uuidv7),
+    fullName: varchar('full_name', { length: 80 }).notNull(),
+    username: varchar('username', { length: 30 }).notNull(),
+    /** bcrypt (pgcrypto `crypt(.., gen_salt('bf'))` atau `Bun.password` bcrypt). */
     passwordHash: text('password_hash').notNull(),
-    role: userRole('role').notNull().default('kasir'),
-    isActive: boolean('is_active').notNull().default(true),
-    ...timestamps,
+    role: varchar('role', { length: 20 }).notNull().default('cashier'),
+    deactivatedAt: tz('deactivated_at'),
+    createdAt: tz('created_at').notNull().defaultNow(),
+    updatedAt: tz('updated_at').notNull().defaultNow(),
   },
-  (t) => [check('users_username_format', sql`${t.username} ~ '^[a-z0-9_.]{3,30}$'`)],
+  (t) => [uniqueIndex('uq_users_username').on(t.username)],
 )
 
-export const sessions = pgTable(
-  'sessions',
+export const menuCategories = pgTable('menu_categories', {
+  categoryId: uuid('category_id').primaryKey().default(uuidv7),
+  name: varchar('name', { length: 40 }).notNull(),
+  sortOrder: smallint('sort_order').notNull().default(0),
+  createdAt: tz('created_at').notNull().defaultNow(),
+})
+
+export const menus = pgTable(
+  'menus',
   {
-    id: uuid('id').primaryKey().defaultRandom(),
-    userId: uuid('user_id')
+    menuId: uuid('menu_id').primaryKey().default(uuidv7),
+    categoryId: uuid('category_id')
       .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
-    tokenHash: text('token_hash').notNull().unique(),
-    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
-    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+      .references(() => menuCategories.categoryId, { onUpdate: 'cascade', onDelete: 'restrict' }),
+    name: varchar('name', { length: 60 }).notNull(),
+    /** Rupiah bulat. */
+    price: integer('price').notNull(),
+    deactivatedAt: tz('deactivated_at'),
+    createdAt: tz('created_at').notNull().defaultNow(),
+    updatedAt: tz('updated_at').notNull().defaultNow(),
   },
-  (t) => [index('sessions_user_id_idx').on(t.userId)],
+  (t) => [index('ix_menus_category').on(t.categoryId)],
 )
 
 export const dailyStocks = pgTable(
   'daily_stocks',
   {
-    id: serial('id').primaryKey(),
-    menuId: text('menu_id')
+    stockId: uuid('stock_id').primaryKey().default(uuidv7),
+    menuId: uuid('menu_id')
       .notNull()
-      .references(() => menus.id, { onDelete: 'cascade' }),
-    businessDate: date('business_date', { mode: 'string' }).notNull(),
+      .references(() => menus.menuId, { onDelete: 'cascade' }),
+    stockDate: date('stock_date', { mode: 'string' }).notNull(),
     initialStock: integer('initial_stock').notNull(),
     remainingStock: integer('remaining_stock').notNull(),
-    ...timestamps,
+    createdAt: tz('created_at').notNull().defaultNow(),
+    updatedAt: tz('updated_at').notNull().defaultNow(),
   },
   (t) => [
-    uniqueIndex('daily_stocks_menu_date_uq').on(t.menuId, t.businessDate),
-    check(
-      'daily_stocks_range',
-      sql`${t.initialStock} >= 0 AND ${t.remainingStock} BETWEEN 0 AND ${t.initialStock}`,
-    ),
+    uniqueIndex('uq_daily_stocks').on(t.menuId, t.stockDate),
+    index('ix_daily_stocks_date').on(t.stockDate),
   ],
 )
 
-export const diningTables = pgTable('dining_tables', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  code: text('code').notNull().unique(),
-  qrToken: text('qr_token').notNull().unique(),
-  seats: integer('seats').notNull().default(4),
-  isActive: boolean('is_active').notNull().default(true),
-  ...timestamps,
+export const condiments = pgTable('condiments', {
+  condimentId: uuid('condiment_id').primaryKey().default(uuidv7),
+  name: varchar('name', { length: 40 }).notNull(),
+  deactivatedAt: tz('deactivated_at'),
+  createdAt: tz('created_at').notNull().defaultNow(),
 })
 
-export interface CheckoutItem {
-  menuId: string
-  menuName: string
-  quantity: number
-  price: number
-  subtotal: number
-  spiceLevel: SpiceLevel | null
-  sambalDipisah: boolean
-  note: string | null
-  stockReserved: boolean
-}
-
-export const checkouts = pgTable(
-  'checkouts',
+export const diningTables = pgTable(
+  'dining_tables',
   {
-    id: uuid('id').primaryKey().defaultRandom(),
-    tableId: uuid('table_id')
+    tableId: uuid('table_id').primaryKey().default(uuidv7),
+    tableCode: varchar('table_code', { length: 10 }).notNull(),
+    /** Token acak 32 hex di URL QR. Rahasia: hanya owner yang boleh melihat. */
+    qrToken: varchar('qr_token', { length: 32 })
       .notNull()
-      .references(() => diningTables.id, { onDelete: 'restrict' }),
-    businessDate: date('business_date', { mode: 'string' }).notNull(),
-    guestToken: uuid('guest_token').notNull(),
-    clientRequestId: uuid('client_request_id').notNull().unique(),
-    customerName: text('customer_name').notNull(),
-    note: text('note'),
-    items: jsonb('items').$type<CheckoutItem[]>().notNull(),
-    totalPrice: integer('total_price').notNull(),
-    status: checkoutStatus('status').notNull().default('menunggu_bayar'),
-    orderId: uuid('order_id')
-      .unique()
-      .references(() => orders.id, { onDelete: 'set null' }),
-    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
-    ...timestamps,
+      .default(sql`replace(gen_random_uuid()::text, '-', '')`),
+    seats: smallint('seats').notNull().default(4),
+    deactivatedAt: tz('deactivated_at'),
+    createdAt: tz('created_at').notNull().defaultNow(),
+    updatedAt: tz('updated_at').notNull().defaultNow(),
   },
   (t) => [
-    index('checkouts_table_status_idx').on(t.tableId, t.status),
-    index('checkouts_guest_date_idx').on(t.guestToken, t.businessDate),
+    uniqueIndex('uq_dining_tables_code').on(t.tableCode),
+    uniqueIndex('uq_dining_tables_token').on(t.qrToken),
   ],
 )
 
-export const gatewayPayments = pgTable(
-  'gateway_payments',
+// ------------------------------------------------------------------ transaksi
+
+export const dailyQueueCounters = pgTable('daily_queue_counters', {
+  queueDate: date('queue_date', { mode: 'string' }).primaryKey(),
+  lastNumber: integer('last_number').notNull().default(0),
+  updatedAt: tz('updated_at').notNull().defaultNow(),
+})
+
+export const orders = pgTable(
+  'orders',
   {
-    id: uuid('id').primaryKey().defaultRandom(),
-    checkoutId: uuid('checkout_id')
+    orderId: uuid('order_id').primaryKey().default(uuidv7),
+    businessDate: date('business_date', { mode: 'string' })
       .notNull()
-      .references(() => checkouts.id, { onDelete: 'cascade' }),
-    provider: text('provider').notNull(),
-    ref: text('ref').notNull(),
-    txnId: text('txn_id'),
-    amount: integer('amount').notNull(),
-    paymentUrl: text('payment_url'),
-    qrContent: text('qr_content'),
-    expiresAt: timestamp('expires_at', { withTimezone: true }),
-    status: gatewayPaymentStatus('status').notNull().default('pending'),
-    paidAt: timestamp('paid_at', { withTimezone: true }),
-    refundRequiredAt: timestamp('refund_required_at', { withTimezone: true }),
-    refundedAt: timestamp('refunded_at', { withTimezone: true }),
-    ...timestamps,
+      .references(() => dailyQueueCounters.queueDate),
+    queueNumber: integer('queue_number'),
+    customerName: varchar('customer_name', { length: 50 }).notNull(),
+    customerWa: varchar('customer_wa', { length: 16 }),
+    orderSource: varchar('order_source', { length: 20 }).notNull(),
+    orderType: varchar('order_type', { length: 20 }).notNull(),
+    /** Dijaga trigger = SUM(order_items.subtotal). */
+    totalAmount: integer('total_amount').notNull().default(0),
+    notes: varchar('notes', { length: 200 }),
+    tableId: uuid('table_id').references(() => diningTables.tableId, { onDelete: 'restrict' }),
+    guestToken: uuid('guest_token'),
+    clientRequestId: uuid('client_request_id'),
+    createdBy: uuid('created_by').references(() => users.userId, { onDelete: 'set null' }),
+    createdAt: tz('created_at').notNull().defaultNow(),
+    queuedAt: tz('queued_at'),
+    processingAt: tz('processing_at'),
+    readyAt: tz('ready_at'),
+    completedAt: tz('completed_at'),
+    cancelledAt: tz('cancelled_at'),
+    cancelledBy: uuid('cancelled_by').references(() => users.userId, { onDelete: 'set null' }),
+    cancelReason: varchar('cancel_reason', { length: 200 }),
+    updatedAt: tz('updated_at').notNull().defaultNow(),
   },
   (t) => [
-    uniqueIndex('gateway_payments_provider_ref_uq').on(t.provider, t.ref),
-    uniqueIndex('gateway_payments_one_pending_uq')
-      .on(t.checkoutId)
-      .where(sql`${t.status} = 'pending'`),
+    uniqueIndex('uq_orders_queue').on(t.businessDate, t.queueNumber),
+    index('ix_orders_date').on(t.businessDate),
   ],
+)
+
+export const orderItems = pgTable(
+  'order_items',
+  {
+    orderItemId: uuid('order_item_id').primaryKey().default(uuidv7),
+    orderId: uuid('order_id')
+      .notNull()
+      .references(() => orders.orderId, { onDelete: 'cascade' }),
+    menuId: uuid('menu_id')
+      .notNull()
+      .references(() => menus.menuId, { onDelete: 'restrict' }),
+    quantity: smallint('quantity').notNull(),
+    /** Snapshot harga saat transaksi. */
+    unitPrice: integer('unit_price').notNull(),
+    subtotal: integer('subtotal').generatedAlwaysAs(sql`quantity * unit_price`),
+    note: varchar('note', { length: 100 }),
+    createdAt: tz('created_at').notNull().defaultNow(),
+  },
+  (t) => [index('ix_order_items_order').on(t.orderId), index('ix_order_items_menu').on(t.menuId)],
+)
+
+export const payments = pgTable(
+  'payments',
+  {
+    paymentId: uuid('payment_id').primaryKey().default(uuidv7),
+    orderId: uuid('order_id')
+      .notNull()
+      .references(() => orders.orderId, { onDelete: 'restrict' }),
+    method: varchar('method', { length: 20 }).notNull(),
+    amount: integer('amount').notNull(),
+    gatewayProvider: varchar('gateway_provider', { length: 20 }),
+    /** = payment_id; dikirim ke gateway sebagai `orderReference`. */
+    gatewayRef: varchar('gateway_ref', { length: 64 }),
+    gatewayTxnId: varchar('gateway_txn_id', { length: 100 }),
+    paymentUrl: text('payment_url'),
+    qrContent: text('qr_content'),
+    expiresAt: tz('expires_at'),
+    createdAt: tz('created_at').notNull().defaultNow(),
+    paidAt: tz('paid_at'),
+    failedAt: tz('failed_at'),
+    expiredAt: tz('expired_at'),
+    cancelledAt: tz('cancelled_at'),
+    refundRequiredAt: tz('refund_required_at'),
+    refundedAt: tz('refunded_at'),
+    updatedAt: tz('updated_at').notNull().defaultNow(),
+  },
+  (t) => [index('ix_payments_order').on(t.orderId)],
 )
 
 export const paymentEvents = pgTable(
   'payment_events',
   {
-    id: uuid('id').primaryKey().defaultRandom(),
-    gatewayPaymentId: uuid('gateway_payment_id').references(() => gatewayPayments.id, {
-      onDelete: 'set null',
-    }),
-    provider: text('provider').notNull(),
-    ref: text('ref').notNull(),
-    dedupeKey: text('dedupe_key').notNull(),
-    source: paymentEventSource('source').notNull(),
-    reportedStatus: text('reported_status').notNull(),
-    mappedOutcome: text('mapped_outcome').notNull(),
+    eventId: uuid('event_id').primaryKey().default(uuidv7),
+    paymentId: uuid('payment_id').references(() => payments.paymentId, { onDelete: 'set null' }),
+    gatewayProvider: varchar('gateway_provider', { length: 20 }).notNull(),
+    gatewayRef: varchar('gateway_ref', { length: 64 }).notNull(),
+    dedupeKey: varchar('dedupe_key', { length: 128 }).notNull(),
+    source: varchar('source', { length: 20 }).notNull(),
+    reportedStatus: varchar('reported_status', { length: 40 }).notNull(),
+    mappedOutcome: varchar('mapped_outcome', { length: 20 }).notNull(),
     reportedAmount: integer('reported_amount'),
     signatureValid: boolean('signature_valid').notNull(),
-    payload: jsonb('payload').$type<Record<string, unknown>>(),
-    result: paymentEventResult('result'),
-    receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+    payload: jsonb('payload'),
+    result: varchar('result', { length: 30 }),
+    receivedAt: tz('received_at').notNull().defaultNow(),
   },
-  (t) => [uniqueIndex('payment_events_provider_dedupe_uq').on(t.provider, t.dedupeKey)],
+  (t) => [
+    uniqueIndex('uq_payment_events_dedupe').on(t.gatewayProvider, t.dedupeKey),
+    index('ix_payment_events_payment').on(t.paymentId, t.receivedAt),
+  ],
+)
+
+export const orderCondimentChecks = pgTable(
+  'order_condiment_checks',
+  {
+    orderId: uuid('order_id')
+      .notNull()
+      .references(() => orders.orderId, { onDelete: 'cascade' }),
+    condimentId: uuid('condiment_id')
+      .notNull()
+      .references(() => condiments.condimentId, { onDelete: 'restrict' }),
+    packedAt: tz('packed_at'),
+    packedBy: uuid('packed_by').references(() => users.userId, { onDelete: 'set null' }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.orderId, t.condimentId] }),
+    index('ix_condiment_checks_condiment').on(t.condimentId),
+  ],
 )
 
 export const waMessages = pgTable(
   'wa_messages',
   {
-    id: uuid('id').primaryKey().defaultRandom(),
-    waMessageId: text('wa_message_id').notNull().unique(),
-    direction: waDirection('direction').notNull(),
-    phone: text('phone').notNull(),
+    messageId: uuid('message_id').primaryKey().default(uuidv7),
+    waMessageId: varchar('wa_message_id', { length: 128 }).notNull(),
+    direction: varchar('direction', { length: 10 }).notNull(),
+    waPhone: varchar('wa_phone', { length: 16 }).notNull(),
     body: text('body').notNull(),
-    intent: chatIntent('intent'),
-    intentConfidence: doublePrecision('intent_confidence'),
-    orderId: uuid('order_id').references(() => orders.id, { onDelete: 'set null' }),
-    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    intent: varchar('intent', { length: 20 }),
+    intentConfidence: numeric('intent_confidence', { precision: 4, scale: 3, mode: 'number' }),
+    orderId: uuid('order_id').references(() => orders.orderId, { onDelete: 'set null' }),
+    createdAt: tz('created_at').notNull().defaultNow(),
   },
   (t) => [
-    index('wa_messages_phone_created_idx').on(t.phone, t.createdAt),
-    check('wa_messages_phone_format', sql`${t.phone} ~ '^62[0-9]{8,13}$'`),
+    uniqueIndex('uq_wa_messages_wamid').on(t.waMessageId),
+    index('ix_wa_messages_phone').on(t.waPhone, t.createdAt),
   ],
 )
 
-export const usersRelations = relations(users, ({ many }) => ({
-  sessions: many(sessions),
-}))
+// ------------------------------------------------------------------ view (read-only)
 
-export const sessionsRelations = relations(sessions, ({ one }) => ({
-  user: one(users, { fields: [sessions.userId], references: [users.id] }),
-}))
+export const vDailySales = pgView('v_daily_sales', {
+  businessDate: date('business_date', { mode: 'string' }).notNull(),
+  transactionCount: integer('transaction_count').notNull(),
+  totalSales: integer('total_sales').notNull(),
+  avgTransaction: integer('avg_transaction').notNull(),
+}).existing()
 
-export const dailyStocksRelations = relations(dailyStocks, ({ one }) => ({
-  menu: one(menus, { fields: [dailyStocks.menuId], references: [menus.id] }),
-}))
+export const vPaymentIssues = pgView('v_payment_issues', {
+  issue: text('issue').notNull(),
+  paymentId: uuid('payment_id'),
+  orderId: uuid('order_id'),
+  gatewayRef: varchar('gateway_ref', { length: 64 }),
+  gatewayTxnId: varchar('gateway_txn_id', { length: 100 }),
+  amount: integer('amount'),
+  reportedAmount: integer('reported_amount'),
+  occurredAt: tz('occurred_at').notNull(),
+  note: text('note'),
+}).existing()
 
-export const diningTablesRelations = relations(diningTables, ({ many }) => ({
-  checkouts: many(checkouts),
-}))
-
-export const checkoutsRelations = relations(checkouts, ({ one, many }) => ({
-  table: one(diningTables, { fields: [checkouts.tableId], references: [diningTables.id] }),
-  order: one(orders, { fields: [checkouts.orderId], references: [orders.id] }),
-  gatewayPayments: many(gatewayPayments),
-}))
-
-export const gatewayPaymentsRelations = relations(gatewayPayments, ({ one, many }) => ({
-  checkout: one(checkouts, { fields: [gatewayPayments.checkoutId], references: [checkouts.id] }),
-  events: many(paymentEvents),
-}))
-
-export const paymentEventsRelations = relations(paymentEvents, ({ one }) => ({
-  gatewayPayment: one(gatewayPayments, {
-    fields: [paymentEvents.gatewayPaymentId],
-    references: [gatewayPayments.id],
-  }),
-}))
-
-export const waMessagesRelations = relations(waMessages, ({ one }) => ({
-  order: one(orders, { fields: [waMessages.orderId], references: [orders.id] }),
-}))
+export type User = typeof users.$inferSelect
+export type Menu = typeof menus.$inferSelect
+export type Order = typeof orders.$inferSelect
+export type OrderItem = typeof orderItems.$inferSelect
+export type Payment = typeof payments.$inferSelect
+export type DiningTable = typeof diningTables.$inferSelect

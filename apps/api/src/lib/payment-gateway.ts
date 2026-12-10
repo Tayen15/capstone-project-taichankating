@@ -1,267 +1,355 @@
-import { createHmac, timingSafeEqual } from 'node:crypto'
-import type { GatewayPaymentStatus } from '@taichan/shared'
+/**
+ * Payment gateway Ngonlenin (https://api.ngonlenin.id/docs) + provider `mock` untuk dev & test.
+ *
+ * Endpoint Ngonlenin yang dipakai (autentikasi `Authorization: Bearer <NGONLENIN_API_KEY>`):
+ * - `POST /merchants/{merchantId}/external/payments/`  buat pembayaran QRIS
+ *   body `{ orderReference, amount: "25000", method: "qris", customer: { name, email, phone? } }`.
+ *   Kirim ulang dengan `orderReference` + nominal yang sama mengembalikan pembayaran yang sama.
+ * - `GET  /merchants/{merchantId}/external/payments/{orderReference}`  status terkini.
+ *
+ * Webhook (`payment.paid`, `payment.expired`) ditandatangani dengan secret endpoint di header
+ * `x-ngonlenin-signature`; saat rotasi secret (24 jam) header `x-ngonlenin-signature-next`
+ * ditandatangani secret baru. KEAMANAN: status lunas tidak pernah diambil dari isi webhook.
+ * Webhook hanya pemicu; status selalu dikonfirmasi ulang lewat `GET` di atas memakai API key kita.
+ */
+import type { PaymentEventOutcome } from '@taichan/shared'
 import { AppError } from './errors.ts'
+import { hmacSha256, safeEqual } from './security.ts'
 
-export type FetchFn = (
-  input: Parameters<typeof fetch>[0],
-  init?: Parameters<typeof fetch>[1],
-) => Promise<Response>
+export type FetchFn = (input: string, init?: RequestInit) => Promise<Response>
 
-export interface GatewayOptions {
-  provider: string
-  webhookSecret: string
-  apiUrl?: string
-  merchantId?: string
-  apiKey?: string
-  defaultCustomerEmail?: string
-  fetchFn?: FetchFn
-}
-
-export interface ChargeInput {
-  ref: string
-  amount: number
-  expiresAt: Date
-  customerName?: string
-  customerEmail?: string
-  customerPhone?: string
-}
-
-export interface ChargeResult {
-  txnId: string | null
+/** Status pembayaran dari sisi gateway (sudah dinormalisasi). */
+export interface GatewayPayment {
+  id: string | null
+  orderReference: string
+  amount: number | null
+  status: string
+  qrCode: string | null
   paymentUrl: string | null
-  qrContent: string | null
   expiresAt: Date | null
 }
 
-export interface ParsedGatewayEvent {
+export interface ChargeInput {
+  /** = payments.gateway_ref (payment_id kita). */
   ref: string
-  eventId?: string
-  status: string
-  amount?: number
-  paidAt?: Date
-  txnId?: string
+  amount: number
+  customerName: string
+  customerEmail?: string
+  customerPhone?: string | null
 }
 
-export interface VerifyExtra {
-  timestamp?: string
-  nextSignature?: string
+export interface WebhookEvent {
+  ref: string
+  eventId: string | null
+  eventType: string | null
 }
 
-function asObj(val: unknown): Record<string, unknown> | null {
+export interface PaymentGateway {
+  provider: 'ngonlenin' | 'mock'
+  createCharge(input: ChargeInput): Promise<GatewayPayment>
+  getPayment(ref: string): Promise<GatewayPayment | null>
+  verifySignature(rawBody: string, headers: Headers, now?: number): boolean
+  parseWebhook(json: unknown): WebhookEvent | null
+  mapStatus(status: string): PaymentEventOutcome
+  /** Hanya mock: ubah status pembayaran (simulasi pembeli membayar). */
+  simulate?(ref: string, status: 'paid' | 'expired' | 'failed'): GatewayPayment | null
+}
+
+// ------------------------------------------------------------------ util
+
+const SIGNATURE_TOLERANCE_SECONDS = 300
+
+function obj(val: unknown): Record<string, unknown> | null {
   return val && typeof val === 'object' && !Array.isArray(val)
     ? (val as Record<string, unknown>)
     : null
 }
-
-function str(val: unknown): string | undefined {
-  return typeof val === 'string' && val.trim() ? val.trim() : undefined
+function str(val: unknown): string | null {
+  return typeof val === 'string' && val.trim() ? val.trim() : null
 }
-
-function parseAmount(val: unknown): number | undefined {
-  if (typeof val === 'number' && Number.isFinite(val)) return Math.trunc(val)
-  if (typeof val === 'string' && /^\d+$/.test(val.trim())) return Number.parseInt(val.trim(), 10)
-  return undefined
+function amountOf(val: unknown): number | null {
+  if (typeof val === 'number' && Number.isInteger(val)) return val
+  if (typeof val === 'string' && /^\d{1,12}$/.test(val.trim())) return Number(val.trim())
+  return null
 }
-
-function parseDate(val: unknown): Date | undefined {
+function dateOf(val: unknown): Date | null {
   const s = str(val)
-  if (!s) return undefined
-  const parsed = new Date(s)
-  return Number.isNaN(parsed.getTime()) ? undefined : parsed
+  if (!s) return null
+  const d = new Date(s)
+  return Number.isNaN(d.getTime()) ? null : d
 }
 
-export function createGateway(options: GatewayOptions) {
-  const apiUrl = (options.apiUrl ?? 'https://api.ngonlenin.id').replace(/\/+$/, '')
-  const defaultCustomerEmail = options.defaultCustomerEmail ?? 'kasir@taichankating.id'
-  const fetchImpl = options.fetchFn ?? globalThis.fetch
+/** Status Ngonlenin → outcome `apply_payment_event`. Status tak dikenal = pending (aman). */
+export function mapNgonleninStatus(status: string): PaymentEventOutcome {
+  switch (status.trim().toLowerCase()) {
+    case 'paid':
+    case 'payment.paid':
+      return 'paid'
+    case 'expired':
+    case 'payment.expired':
+      return 'expired'
+    case 'failed':
+    case 'reversed':
+      return 'failed'
+    case 'superseded':
+    case 'refunded':
+    case 'cancelled':
+      return 'cancelled'
+    default:
+      return 'pending'
+  }
+}
 
-  function requireNgonleninConfig() {
-    if (!options.merchantId || !options.apiKey) {
-      throw new AppError(
-        502,
-        'GATEWAY_CONFIG_ERROR',
-        'Konfigurasi Ngonlenin belum lengkap (NGONLENIN_MERCHANT_ID / NGONLENIN_API_KEY)',
-      )
+/**
+ * Cocokkan tanda tangan HMAC-SHA256. Format yang diterima (hex atau base64):
+ * - `<sig>` atau `sha256=<sig>` atas raw body;
+ * - `t=<unix>,v1=<sig>` atas `<unix>.<raw body>` (timestamp dicek ±5 menit);
+ * - `<sig>` atas `<timestamp>.<raw body>` bila ada header `x-ngonlenin-timestamp`.
+ */
+export function verifyHmacSignature(
+  rawBody: string,
+  header: string | null,
+  secrets: string[],
+  timestampHeader: string | null,
+  now = Date.now(),
+): boolean {
+  if (!header || secrets.length === 0) return false
+  const fresh = (ts: string) =>
+    /^\d{9,13}$/.test(ts) &&
+    Math.abs(now / 1000 - Number(ts.length > 10 ? Number(ts) / 1000 : ts)) <=
+      SIGNATURE_TOLERANCE_SECONDS
+
+  const candidates: { sig: string; payload: string }[] = []
+  const parts = Object.fromEntries(
+    header.split(',').map((p) => {
+      const i = p.indexOf('=')
+      return i > 0 ? [p.slice(0, i).trim(), p.slice(i + 1).trim()] : ['', p.trim()]
+    }),
+  ) as Record<string, string>
+  if (parts.t && parts.v1) {
+    if (!fresh(parts.t)) return false
+    candidates.push({ sig: parts.v1, payload: `${parts.t}.${rawBody}` })
+  } else {
+    const sig = header.trim().replace(/^sha256=/i, '')
+    candidates.push({ sig, payload: rawBody })
+    if (timestampHeader) {
+      if (!fresh(timestampHeader)) return false
+      candidates.push({ sig, payload: `${timestampHeader}.${rawBody}` })
     }
-    return { merchantId: options.merchantId, apiKey: options.apiKey }
+  }
+  return secrets.some((secret) =>
+    candidates.some(({ sig, payload }) => {
+      const mac = hmacSha256(secret, payload)
+      return (
+        safeEqual(mac.toString('hex'), sig.toLowerCase()) || safeEqual(mac.toString('base64'), sig)
+      )
+    }),
+  )
+}
+
+/** Ambil `orderReference` dari payload webhook (bentuk `legacy` maupun `v1`). */
+export function parseNgonleninWebhook(json: unknown): WebhookEvent | null {
+  const root = obj(json)
+  if (!root) return null
+  const layers = [
+    obj(root.data),
+    obj(root.payload),
+    obj(obj(root.data)?.payment),
+    obj(root.payment),
+    root,
+  ]
+  let ref: string | null = null
+  for (const layer of layers) {
+    if (!layer) continue
+    ref =
+      str(layer.orderReference) ??
+      str(layer.externalOrderReference) ??
+      str(layer.order_reference) ??
+      str(layer.reference)
+    if (ref) break
+  }
+  if (!ref || ref.length > 128 || !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(ref)) return null
+  return {
+    ref,
+    eventId: str(root.eventId) ?? str(root.id),
+    eventType: str(root.type) ?? str(root.event) ?? str(root.eventType),
+  }
+}
+
+// ------------------------------------------------------------------ Ngonlenin
+
+export interface NgonleninOptions {
+  apiUrl: string
+  merchantId?: string
+  apiKey?: string
+  webhookSecret?: string
+  webhookSecretNext?: string
+  customerEmail: string
+  fetchFn?: FetchFn
+  timeoutMs?: number
+}
+
+export function createNgonleninGateway(options: NgonleninOptions): PaymentGateway {
+  const doFetch = options.fetchFn ?? ((input, init) => fetch(input, init))
+  const timeoutMs = options.timeoutMs ?? 10_000
+
+  function config() {
+    if (!options.merchantId || !options.apiKey) {
+      throw new AppError(503, 'GATEWAY_NOT_CONFIGURED', 'Pembayaran online belum dikonfigurasi')
+    }
+    return {
+      base: `${options.apiUrl}/merchants/${encodeURIComponent(options.merchantId)}/external/payments`,
+      auth: `Bearer ${options.apiKey}`,
+    }
   }
 
-  async function createCharge(input: ChargeInput): Promise<ChargeResult> {
-    if (options.provider !== 'ngonlenin') {
-      return {
-        txnId: `MOCK-${input.ref}`,
-        paymentUrl: `/v1/payments/mock/${input.ref}`,
-        qrContent: `TAICHAN:${options.provider.toUpperCase()}:${input.ref}:${input.amount}`,
-        expiresAt: input.expiresAt,
-      }
+  function toPayment(json: unknown): GatewayPayment {
+    const data = obj(obj(json)?.data)
+    const ref = str(data?.orderReference)
+    const status = str(data?.status)
+    if (!data || !ref || !status) {
+      throw new AppError(502, 'GATEWAY_BAD_RESPONSE', 'Respons Ngonlenin tidak dikenali')
     }
+    return {
+      id: str(data.id),
+      orderReference: ref,
+      amount: amountOf(data.amount),
+      status,
+      qrCode: str(data.qrCode),
+      paymentUrl: str(data.paymentUrl),
+      expiresAt: dateOf(data.expiresAt),
+    }
+  }
 
-    const { merchantId, apiKey } = requireNgonleninConfig()
-    const url = `${apiUrl}/merchants/${merchantId}/external/payments/`
-    let res: Response
+  async function call(url: string, init: RequestInit): Promise<Response> {
     try {
-      res = await fetchImpl(url, {
+      return await doFetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) })
+    } catch {
+      throw new AppError(502, 'GATEWAY_UNREACHABLE', 'Layanan pembayaran tidak bisa dihubungi')
+    }
+  }
+
+  return {
+    provider: 'ngonlenin',
+    async createCharge(input) {
+      const { base, auth } = config()
+      const res = await call(`${base}/`, {
         method: 'POST',
         headers: {
-          authorization: `Bearer ${apiKey}`,
+          authorization: auth,
           'content-type': 'application/json',
+          accept: 'application/json',
         },
         body: JSON.stringify({
           orderReference: input.ref,
           amount: String(input.amount),
           method: 'qris',
           customer: {
-            name: input.customerName?.trim() || 'Pembeli Taichan Kating',
-            email: input.customerEmail?.trim() || defaultCustomerEmail,
-            ...(input.customerPhone ? { phone: input.customerPhone } : {}),
+            name: input.customerName.slice(0, 100) || 'Pembeli Taichan Kating',
+            email: input.customerEmail ?? options.customerEmail,
+            ...(input.customerPhone ? { phone: `+${input.customerPhone.replace(/^\+/, '')}` } : {}),
           },
         }),
       })
-    } catch {
-      throw new AppError(502, 'GATEWAY_ERROR', 'Gagal menghubungi layanan Ngonlenin')
-    }
-
-    if (!res.ok) {
-      await res.text().catch(() => '')
-      throw new AppError(502, 'GATEWAY_ERROR', 'Gagal membuat pembayaran di Ngonlenin', {
-        status: res.status,
-      })
-    }
-
-    const body = (await res.json()) as {
-      data?: {
-        id?: string
-        qrCode?: string | null
-        paymentUrl?: string | null
-        expiresAt?: string | null
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {})
+        throw new AppError(502, 'GATEWAY_ERROR', 'Gagal membuat pembayaran QRIS', {
+          gatewayStatus: res.status,
+        })
       }
-    }
-    const data = body.data ?? {}
-    return {
-      txnId: data.id ?? null,
-      paymentUrl: data.paymentUrl ?? null,
-      qrContent: data.qrCode ?? null,
-      expiresAt: data.expiresAt ? new Date(data.expiresAt) : input.expiresAt,
-    }
-  }
-
-  async function getPaymentStatus(ref: string): Promise<ParsedGatewayEvent | null> {
-    if (options.provider !== 'ngonlenin') return null
-
-    const { merchantId, apiKey } = requireNgonleninConfig()
-    const url = `${apiUrl}/merchants/${merchantId}/external/payments/${encodeURIComponent(ref)}`
-    let res: Response
-    try {
-      res = await fetchImpl(url, {
+      const payment = toPayment(await res.json())
+      if (
+        payment.orderReference !== input.ref ||
+        (payment.amount !== null && payment.amount !== input.amount)
+      ) {
+        throw new AppError(
+          502,
+          'GATEWAY_BAD_RESPONSE',
+          'Data pembayaran dari Ngonlenin tidak cocok',
+        )
+      }
+      return payment
+    },
+    async getPayment(ref) {
+      const { base, auth } = config()
+      const res = await call(`${base}/${encodeURIComponent(ref)}`, {
         method: 'GET',
-        headers: { authorization: `Bearer ${apiKey}` },
+        headers: { authorization: auth, accept: 'application/json' },
       })
-    } catch {
-      throw new AppError(502, 'GATEWAY_ERROR', 'Gagal menghubungi layanan Ngonlenin')
-    }
-
-    if (res.status === 404) return null
-    if (!res.ok) {
-      await res.text().catch(() => '')
-      throw new AppError(502, 'GATEWAY_ERROR', 'Gagal memeriksa status pembayaran di Ngonlenin', {
-        status: res.status,
-      })
-    }
-
-    const body = (await res.json()) as {
-      data?: {
-        id?: string
-        orderReference?: string
-        amount?: string | number
-        status?: string
+      if (res.status === 404) {
+        await res.body?.cancel().catch(() => {})
+        return null
       }
-    }
-    const data = body.data
-    if (!data?.orderReference || !data.status) return null
-    return {
-      ref: data.orderReference,
-      status: data.status,
-      amount: parseAmount(data.amount),
-      txnId: data.id,
-    }
-  }
-
-  function sign(rawBody: string): string {
-    return createHmac('sha256', options.webhookSecret).update(rawBody).digest('hex')
-  }
-
-  function matchesSecret(payload: string, sig: string | undefined): boolean {
-    if (!sig) return false
-    const cleaned = sig
-      .trim()
-      .replace(/^sha256=/i, '')
-      .toLowerCase()
-    const expected = sign(payload)
-    const a = Buffer.from(expected, 'utf8')
-    const b = Buffer.from(cleaned, 'utf8')
-    if (a.length !== b.length) return false
-    return timingSafeEqual(a, b)
-  }
-
-  function verify(rawBody: string, signature: string | undefined, extra?: VerifyExtra): boolean {
-    const candidates = [rawBody]
-    if (extra?.timestamp) candidates.push(`${extra.timestamp}.${rawBody}`)
-    const signatures = [signature, extra?.nextSignature]
-    return signatures.some((sig) => candidates.some((payload) => matchesSecret(payload, sig)))
-  }
-
-  function parseEvent(json: unknown): ParsedGatewayEvent | null {
-    const obj = asObj(json)
-    if (!obj) return null
-
-    const dataObj = asObj(obj.data)
-    const payloadObj = asObj(obj.payload)
-    const hasEnvelope = Boolean(dataObj || payloadObj)
-    const inner = dataObj ?? payloadObj ?? obj
-
-    const ref =
-      str(inner.orderReference) ?? str(inner.ref) ?? str(obj.orderReference) ?? str(obj.ref)
-    const status = str(inner.status) ?? str(obj.status) ?? str(obj.type)
-    if (!ref || !status) return null
-
-    const eventId = str(obj.eventId) ?? (hasEnvelope ? str(obj.id) : undefined)
-    const txnId = str(inner.txnId) ?? str(obj.txnId) ?? (hasEnvelope ? str(inner.id) : undefined)
-    const amount = parseAmount(inner.amount) ?? parseAmount(obj.amount)
-    const paidAt = parseDate(inner.paidAt) ?? parseDate(obj.paidAt) ?? parseDate(obj.createdAt)
-
-    return { ref, eventId, status, amount, paidAt, txnId }
-  }
-
-  function mapStatus(status: string): GatewayPaymentStatus {
-    const normalized = status.trim().toLowerCase()
-    if (normalized === 'paid' || normalized === 'settled' || normalized === 'payment.paid') {
-      return 'paid'
-    }
-    if (
-      normalized === 'pending' ||
-      normalized === 'awaiting_payment' ||
-      normalized === 'awaiting_verification' ||
-      normalized === 'processing'
-    ) {
-      return 'pending'
-    }
-    if (normalized === 'failed' || normalized === 'reversed') return 'failed'
-    if (normalized === 'expired' || normalized === 'payment.expired') return 'expired'
-    if (normalized === 'cancelled' || normalized === 'superseded' || normalized === 'refunded') {
-      return 'cancelled'
-    }
-    return 'pending'
-  }
-
-  return {
-    provider: options.provider,
-    createCharge,
-    getPaymentStatus,
-    sign,
-    verify,
-    parseEvent,
-    mapStatus,
+      if (!res.ok) {
+        await res.body?.cancel().catch(() => {})
+        throw new AppError(502, 'GATEWAY_ERROR', 'Gagal memeriksa status pembayaran', {
+          gatewayStatus: res.status,
+        })
+      }
+      const payment = toPayment(await res.json())
+      return payment.orderReference === ref ? payment : null
+    },
+    verifySignature(rawBody, headers, now) {
+      const secrets = [options.webhookSecret, options.webhookSecretNext].filter(Boolean) as string[]
+      const ts = headers.get('x-ngonlenin-timestamp')
+      return (
+        verifyHmacSignature(rawBody, headers.get('x-ngonlenin-signature'), secrets, ts, now) ||
+        verifyHmacSignature(rawBody, headers.get('x-ngonlenin-signature-next'), secrets, ts, now)
+      )
+    },
+    parseWebhook: parseNgonleninWebhook,
+    mapStatus: mapNgonleninStatus,
   }
 }
 
-export type PaymentGateway = ReturnType<typeof createGateway>
+// ------------------------------------------------------------------ mock (dev & test)
+
+/**
+ * Gateway palsu di memori. QR berisi teks biasa; pembayaran disimulasikan lewat
+ * `POST /v1/payments/mock/{ref}/pay` (route itu hanya ada kalau provider = mock).
+ */
+export function createMockGateway(webhookSecret = 'mock-webhook-secret'): PaymentGateway {
+  const store = new Map<string, GatewayPayment>()
+  return {
+    provider: 'mock',
+    async createCharge(input) {
+      const existing = store.get(input.ref)
+      if (existing) return existing
+      const payment: GatewayPayment = {
+        id: `mock_${input.ref}`,
+        orderReference: input.ref,
+        amount: input.amount,
+        status: 'awaiting_payment',
+        qrCode: `MOCK-QRIS|${input.ref}|${input.amount}`,
+        paymentUrl: null,
+        expiresAt: new Date(Date.now() + 15 * 60_000),
+      }
+      store.set(input.ref, payment)
+      return payment
+    },
+    async getPayment(ref) {
+      return store.get(ref) ?? null
+    },
+    verifySignature(rawBody, headers, now) {
+      return verifyHmacSignature(
+        rawBody,
+        headers.get('x-ngonlenin-signature'),
+        [webhookSecret],
+        headers.get('x-ngonlenin-timestamp'),
+        now,
+      )
+    },
+    parseWebhook: parseNgonleninWebhook,
+    mapStatus: mapNgonleninStatus,
+    simulate(ref, status) {
+      const payment = store.get(ref)
+      if (!payment) return null
+      payment.status = status
+      return payment
+    },
+  }
+}
+
+export function signMockWebhook(rawBody: string, secret = 'mock-webhook-secret'): string {
+  return hmacSha256(secret, rawBody).toString('hex')
+}

@@ -5,7 +5,6 @@
 ## Scope
 
 - [ ] API (`apps/api`)
-- [ ] Web (`apps/web`)
 - [ ] Shared (`packages/shared`)
 - [ ] Gen AI (`ai/`)
 - [ ] Data Science (`ds/`)
@@ -22,7 +21,7 @@
 - [ ] `bun run check` lolos (dan `pytest` untuk `ai/`)
 - [ ] Ada test untuk perilaku baru / bug yang diperbaiki
 - [ ] Tidak ada `.env`, kredensial, atau artefak besar yang ikut ter-commit
-- [ ] UI: dicek di lebar mobile (375px) dan desktop
+- [ ] Endpoint baru/berubah: `bun run openapi:export` (openapi.json + api-reference.md)
 
 ## Bukti
 

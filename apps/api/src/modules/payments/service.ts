@@ -1,391 +1,262 @@
-import { createHash } from 'node:crypto'
-import type { PaymentEventResult, PaymentEventSource } from '@taichan/shared'
-import { and, desc, eq, inArray, isNotNull, isNull, ne } from 'drizzle-orm'
+/**
+ * Pembayaran gateway (Ngonlenin) & rekonsiliasi.
+ *
+ * Alur buat link QRIS (sesuai komentar fungsi SQL `create_payment`):
+ *   1) create_payment(order, 'gateway')  -> baris pending, gateway_ref = payment_id  (COMMIT)
+ *   2) Ngonlenin POST external/payments  (orderReference = gateway_ref)
+ *   3) attach_gateway_checkout(...)      -> simpan QR/link
+ *   gagal di 2) -> apply_payment_event(outcome 'failed', source 'system')
+ *
+ * Keamanan webhook:
+ *   - Tanda tangan HMAC diverifikasi (secret aktif & secret rotasi), dicatat di payment_events.
+ *   - Status lunas TIDAK PERNAH diambil dari isi webhook. Webhook hanya pemicu; status diambil
+ *     ulang dari API Ngonlenin dengan API key kita (sumber kebenaran), lalu diterapkan lewat
+ *     `apply_payment_event` (idempoten, cek nominal, aman dari urutan terbalik & balapan).
+ *   - Ref harus pembayaran gateway yang memang kita buat; ref asing dicatat `unknown_payment`.
+ */
+import { PAYMENT_ISSUE_LABEL, type PaymentIssueType } from '@taichan/shared'
+import { and, asc, eq, isNull, lt } from 'drizzle-orm'
 import type { Database } from '../../db/client.ts'
-import { checkouts, diningTables, gatewayPayments, paymentEvents } from '../../db/schema.ts'
+import { orders, payments, vPaymentIssues } from '../../db/schema.ts'
+import * as fn from '../../db/sql.ts'
 import { AppError, notFound } from '../../lib/errors.ts'
-import type { PaymentGateway } from '../../lib/payment-gateway.ts'
-import { convertCheckoutToOrder } from '../checkouts/service.ts'
-import type { GatewayPaymentDto, MockSimulateInputDto, PaymentIssueDto } from './model.ts'
+import type { GatewayPayment, PaymentGateway } from '../../lib/payment-gateway.ts'
+import { iso } from '../../lib/schema.ts'
+import { toPaymentDto } from '../orders/service.ts'
+import type { PaymentIssueDto } from './model.ts'
 
-export type EventProcessResult = PaymentEventResult | 'duplicate_event'
+export const WEBHOOK_MAX_BYTES = 64 * 1024
 
-export interface HandleGatewayEventInput {
-  provider: string
-  rawBody: string
-  signature: string | undefined
-  timestamp?: string
-  nextSignature?: string
-  source: PaymentEventSource
+async function getPaymentRow(db: Database, paymentId: string) {
+  const [row] = await db.select().from(payments).where(eq(payments.paymentId, paymentId)).limit(1)
+  if (!row) throw notFound('Pembayaran')
+  return row
 }
 
-function buildDedupeKey(parsed: {
-  ref: string
-  eventId?: string
-  status: string
-  amount?: number
-  paidAt?: Date
-  txnId?: string
-}): string {
-  if (parsed.eventId) return parsed.eventId
-  const raw = [
-    parsed.ref,
-    parsed.status,
-    parsed.amount ?? '',
-    parsed.paidAt?.toISOString() ?? '',
-    parsed.txnId ?? '',
-  ].join('|')
-  return createHash('sha256').update(raw).digest('hex')
-}
-
-export async function handleGatewayEvent(
+/** Buat pembayaran QRIS online untuk satu pesanan dan kembalikan QR/link-nya. */
+export async function startGatewayPayment(
   db: Database,
   gateway: PaymentGateway,
-  input: HandleGatewayEventInput,
-): Promise<{ result: EventProcessResult }> {
+  orderId: string,
+  opts: { ttlMinutes: number },
+) {
+  const [order] = await db.select().from(orders).where(eq(orders.orderId, orderId)).limit(1)
+  if (!order) throw notFound('Pesanan')
+  const expiresAt = new Date(Date.now() + opts.ttlMinutes * 60_000)
+  const created = await fn.createPayment(db, {
+    orderId,
+    method: 'gateway',
+    provider: gateway.provider,
+    expiresAt,
+  })
+  const ref = created.gatewayRef ?? created.paymentId
+  let charge: GatewayPayment
+  try {
+    charge = await gateway.createCharge({
+      ref,
+      amount: created.amount,
+      customerName: order.customerName,
+      customerPhone: order.customerWa,
+    })
+  } catch (err) {
+    await fn.applyPaymentEvent(db, {
+      provider: gateway.provider,
+      ref,
+      outcome: 'failed',
+      reportedStatus: 'create_failed',
+      source: 'system',
+      signatureValid: true,
+    })
+    throw err
+  }
+  await fn.attachGatewayCheckout(db, {
+    paymentId: created.paymentId,
+    txnId: charge.id,
+    paymentUrl: charge.paymentUrl,
+    qrContent: charge.qrCode,
+    expiresAt: charge.expiresAt ?? expiresAt,
+  })
+  // Gateway bisa langsung melaporkan lunas (mis. retry dengan ref yang sama).
+  if (gateway.mapStatus(charge.status) !== 'pending') {
+    await applyRemoteStatus(db, gateway, charge, 'status_check')
+  }
+  return toPaymentDto(await getPaymentRow(db, created.paymentId))
+}
+
+/** Terapkan status dari API gateway (sumber kebenaran) ke database. */
+async function applyRemoteStatus(
+  db: Database,
+  gateway: PaymentGateway,
+  remote: GatewayPayment,
+  source: 'webhook' | 'status_check',
+  eventId?: string | null,
+  webhookPayload?: unknown,
+) {
+  const outcome = gateway.mapStatus(remote.status)
+  return fn.applyPaymentEvent(db, {
+    provider: gateway.provider,
+    ref: remote.orderReference,
+    outcome,
+    reportedStatus: remote.status,
+    source,
+    signatureValid: true,
+    reportedAmount: remote.amount,
+    // Event id webhook (kalau tanda tangan sah) menjadi kunci dedupe; selain itu dedupe isi.
+    eventId: eventId ?? null,
+    txnId: remote.id,
+    payload: {
+      confirmed: { ...remote, expiresAt: iso(remote.expiresAt) },
+      ...(webhookPayload ? { webhook: webhookPayload } : {}),
+    },
+  })
+}
+
+/** Cek ulang satu pembayaran gateway ke Ngonlenin (dipakai kasir & job rekonsiliasi). */
+export async function syncPayment(db: Database, gateway: PaymentGateway, paymentId: string) {
+  const row = await getPaymentRow(db, paymentId)
+  if (row.method !== 'gateway' || !row.gatewayRef) {
+    return { payment: toPaymentDto(row), result: 'not_gateway' as const }
+  }
+  if (row.gatewayProvider !== gateway.provider) {
+    throw new AppError(409, 'PROVIDER_MISMATCH', 'Pembayaran ini dibuat dengan provider lain')
+  }
+  const remote = await gateway.getPayment(row.gatewayRef)
+  if (!remote) {
+    return { payment: toPaymentDto(row), result: 'not_found_at_gateway' as const }
+  }
+  const applied = await applyRemoteStatus(db, gateway, remote, 'status_check')
+  return { payment: toPaymentDto(await getPaymentRow(db, paymentId)), result: applied.result }
+}
+
+export interface WebhookInput {
+  rawBody: string
+  headers: Headers
+}
+
+/**
+ * Tangani webhook Ngonlenin. Mengembalikan hasil untuk dicatat; endpoint selalu menjawab 200
+ * untuk event yang bisa dibaca supaya Ngonlenin tidak mengirim ulang tanpa henti.
+ * Melempar 503 kalau API Ngonlenin tidak bisa dihubungi (Ngonlenin akan mengirim ulang nanti).
+ */
+export async function handleWebhook(db: Database, gateway: PaymentGateway, input: WebhookInput) {
+  if (Buffer.byteLength(input.rawBody) > WEBHOOK_MAX_BYTES) {
+    throw new AppError(413, 'PAYLOAD_TOO_LARGE', 'Payload webhook terlalu besar')
+  }
   let json: unknown
   try {
     json = JSON.parse(input.rawBody)
   } catch {
-    throw new AppError(400, 'BAD_REQUEST', 'Body webhook tidak bisa dibaca')
+    throw new AppError(400, 'BAD_REQUEST', 'Body webhook bukan JSON')
   }
+  const event = gateway.parseWebhook(json)
+  if (!event) throw new AppError(400, 'BAD_REQUEST', 'Webhook tanpa orderReference yang valid')
 
-  const event = gateway.parseEvent(json)
-  if (!event) {
-    throw new AppError(400, 'BAD_REQUEST', 'Format payload webhook tidak valid')
-  }
+  const signatureValid = gateway.verifySignature(input.rawBody, input.headers)
 
-  const mappedOutcome = gateway.mapStatus(event.status)
-  const dedupeKey = buildDedupeKey(event)
-  const signatureValid = gateway.verify(input.rawBody, input.signature, {
-    timestamp: input.timestamp,
-    nextSignature: input.nextSignature,
-  })
-
-  const [insertedEvent] = await db
-    .insert(paymentEvents)
-    .values({
-      provider: input.provider,
-      ref: event.ref,
-      dedupeKey,
-      source: input.source,
-      reportedStatus: event.status,
-      mappedOutcome,
-      reportedAmount: event.amount ?? null,
-      signatureValid,
-      payload: json as Record<string, unknown>,
-    })
-    .onConflictDoNothing({
-      target: [paymentEvents.provider, paymentEvents.dedupeKey],
-    })
-    .returning({ id: paymentEvents.id })
-
-  if (!insertedEvent) {
-    return { result: 'duplicate_event' }
-  }
-
-  if (!signatureValid) {
-    await db
-      .update(paymentEvents)
-      .set({ result: 'invalid_signature' })
-      .where(eq(paymentEvents.id, insertedEvent.id))
-    return { result: 'invalid_signature' }
-  }
-
-  const [foundPayment] = await db
-    .select()
-    .from(gatewayPayments)
-    .where(and(eq(gatewayPayments.provider, input.provider), eq(gatewayPayments.ref, event.ref)))
+  // Hanya ref milik pembayaran gateway kita yang diproses lebih lanjut (cegah amplifikasi).
+  const [own] = await db
+    .select({ paymentId: payments.paymentId })
+    .from(payments)
+    .where(and(eq(payments.gatewayProvider, gateway.provider), eq(payments.gatewayRef, event.ref)))
     .limit(1)
 
-  if (!foundPayment) {
-    await db
-      .update(paymentEvents)
-      .set({ result: 'unknown_payment' })
-      .where(eq(paymentEvents.id, insertedEvent.id))
-    return { result: 'unknown_payment' }
+  if (!signatureValid || !own) {
+    // Catat untuk audit (v_payment_issues), tanpa mengubah tahapan apa pun.
+    const logged = await fn.applyPaymentEvent(db, {
+      provider: gateway.provider,
+      ref: event.ref,
+      outcome: 'pending',
+      reportedStatus: event.eventType ?? 'unknown',
+      source: 'webhook',
+      signatureValid,
+      eventId: event.eventId ? `wh:${event.eventId}` : null,
+      payload: json,
+    })
+    if (!own) return { result: logged.result }
+    // Tanda tangan tidak cocok tapi ref milik kita: tetap cek ke API (aman, sumber kebenaran).
   }
 
-  const result = await db.transaction(async (tx): Promise<PaymentEventResult> => {
-    const [checkout] = await tx
-      .select()
-      .from(checkouts)
-      .where(eq(checkouts.id, foundPayment.checkoutId))
-      .for('update')
-
-    const [payment] = await tx
-      .select()
-      .from(gatewayPayments)
-      .where(eq(gatewayPayments.id, foundPayment.id))
-      .for('update')
-
-    if (!checkout || !payment) return 'unknown_payment'
-
-    const now = new Date()
-    const paidAt = event.paidAt ?? now
-    const isPending = payment.status === 'pending'
-    let outcomeResult: PaymentEventResult
-
-    if (mappedOutcome === 'paid' && event.amount !== undefined && event.amount !== payment.amount) {
-      outcomeResult = 'amount_mismatch'
-    } else if (payment.status === 'paid') {
-      outcomeResult = mappedOutcome === 'paid' ? 'no_change' : 'ignored_final'
-    } else if (mappedOutcome === 'pending') {
-      outcomeResult = isPending ? 'no_change' : 'ignored_stale'
-    } else if (
-      mappedOutcome === 'failed' ||
-      mappedOutcome === 'expired' ||
-      mappedOutcome === 'cancelled'
-    ) {
-      if (isPending) {
-        await tx
-          .update(gatewayPayments)
-          .set({ status: mappedOutcome })
-          .where(eq(gatewayPayments.id, payment.id))
-        outcomeResult = 'applied'
-      } else if (payment.status === mappedOutcome) {
-        outcomeResult = 'no_change'
-      } else {
-        outcomeResult = 'ignored_stale'
-      }
-    } else {
-      // mappedOutcome === 'paid'
-      if (checkout.status !== 'menunggu_bayar' || checkout.orderId !== null) {
-        await tx
-          .update(gatewayPayments)
-          .set({
-            status: 'paid',
-            paidAt,
-            refundRequiredAt: now,
-          })
-          .where(eq(gatewayPayments.id, payment.id))
-        outcomeResult = 'refund_required'
-      } else {
-        const [table] = await tx
-          .select({ code: diningTables.code })
-          .from(diningTables)
-          .where(eq(diningTables.id, checkout.tableId))
-          .limit(1)
-
-        await tx
-          .update(gatewayPayments)
-          .set({ status: 'cancelled' })
-          .where(
-            and(
-              eq(gatewayPayments.checkoutId, checkout.id),
-              ne(gatewayPayments.id, payment.id),
-              eq(gatewayPayments.status, 'pending'),
-            ),
-          )
-
-        await tx
-          .update(gatewayPayments)
-          .set({
-            status: 'paid',
-            paidAt,
-          })
-          .where(eq(gatewayPayments.id, payment.id))
-
-        await convertCheckoutToOrder(
-          tx,
-          checkout,
-          table?.code ?? 'QR',
-          {
-            method: 'qris',
-            reference: `gateway:${input.provider}:${event.ref}`,
-            paidAt,
-          },
-          now,
-        )
-
-        outcomeResult = isPending ? 'applied' : 'applied_late'
-      }
-    }
-
-    if (event.txnId && !payment.txnId) {
-      await tx
-        .update(gatewayPayments)
-        .set({ txnId: event.txnId })
-        .where(eq(gatewayPayments.id, payment.id))
-    }
-
-    await tx
-      .update(paymentEvents)
-      .set({
-        result: outcomeResult,
-        gatewayPaymentId: payment.id,
-      })
-      .where(eq(paymentEvents.id, insertedEvent.id))
-
-    return outcomeResult
-  })
-
-  return { result }
+  const remote = await gateway.getPayment(event.ref)
+  if (!remote) return { result: 'unknown_payment' as const }
+  const applied = await applyRemoteStatus(
+    db,
+    gateway,
+    remote,
+    signatureValid ? 'webhook' : 'status_check',
+    signatureValid && event.eventId ? event.eventId : null,
+    signatureValid ? json : undefined,
+  )
+  return { result: applied.result }
 }
 
+/** Job berkala: batalkan checkout QR basi & cek ulang pembayaran gateway yang menggantung. */
+export async function reconcilePending(
+  db: Database,
+  gateway: PaymentGateway,
+  opts: { qrTtlMinutes: number; olderThanSeconds?: number; limit?: number },
+) {
+  const expired = await fn.expireStaleQrOrders(db, opts.qrTtlMinutes)
+  const cutoff = new Date(Date.now() - (opts.olderThanSeconds ?? 60) * 1000)
+  const pending = await db
+    .select({ id: payments.paymentId })
+    .from(payments)
+    .where(
+      and(
+        eq(payments.method, 'gateway'),
+        eq(payments.gatewayProvider, gateway.provider),
+        isNull(payments.paidAt),
+        isNull(payments.failedAt),
+        isNull(payments.expiredAt),
+        isNull(payments.cancelledAt),
+        lt(payments.createdAt, cutoff),
+      ),
+    )
+    .orderBy(asc(payments.createdAt))
+    .limit(opts.limit ?? 20)
+  let synced = 0
+  for (const p of pending) {
+    try {
+      await syncPayment(db, gateway, p.id)
+      synced++
+    } catch (err) {
+      console.error('Rekonsiliasi pembayaran gagal', p.id, err instanceof Error ? err.message : err)
+    }
+  }
+  return { expiredQrOrders: expired, syncedPayments: synced }
+}
+
+export async function refundPayment(db: Database, paymentId: string) {
+  await getPaymentRow(db, paymentId)
+  await fn.markPaymentRefunded(db, paymentId)
+  return toPaymentDto(await getPaymentRow(db, paymentId))
+}
+
+export async function listIssues(db: Database): Promise<PaymentIssueDto[]> {
+  const rows = await db.select().from(vPaymentIssues)
+  return rows
+    .sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime())
+    .map((r) => ({
+      issue: r.issue as PaymentIssueType,
+      label: PAYMENT_ISSUE_LABEL[r.issue as PaymentIssueType] ?? r.issue,
+      paymentId: r.paymentId,
+      orderId: r.orderId,
+      gatewayRef: r.gatewayRef,
+      amount: r.amount,
+      reportedAmount: r.reportedAmount,
+      occurredAt: r.occurredAt.toISOString(),
+      note: r.note,
+    }))
+}
+
+/** Hanya provider mock: pembeli "membayar", lalu diproses seperti webhook sungguhan. */
 export async function simulateMockPayment(
   db: Database,
   gateway: PaymentGateway,
   ref: string,
-  input: MockSimulateInputDto,
+  status: 'paid' | 'expired' | 'failed',
 ) {
-  const payload = {
-    ref,
-    eventId: crypto.randomUUID(),
-    status: input.status,
-    ...(input.amount !== undefined ? { amount: input.amount } : {}),
-    paidAt: new Date().toISOString(),
-  }
-  const rawBody = JSON.stringify(payload)
-  const signature = gateway.sign(rawBody)
-  return handleGatewayEvent(db, gateway, {
-    provider: 'mock',
-    rawBody,
-    signature,
-    source: 'manual',
-  })
-}
-
-export async function syncGatewayPayment(
-  db: Database,
-  gateway: PaymentGateway,
-  id: string,
-): Promise<{ result: EventProcessResult; status: string }> {
-  const [payment] = await db
-    .select()
-    .from(gatewayPayments)
-    .where(eq(gatewayPayments.id, id))
-    .limit(1)
-  if (!payment) throw notFound('Pembayaran gateway')
-
-  if (payment.status === 'paid') {
-    return { result: 'no_change', status: payment.status }
-  }
-
-  const remote = await gateway.getPaymentStatus(payment.ref)
-  if (!remote) {
-    return { result: 'no_change', status: payment.status }
-  }
-
-  const rawBody = JSON.stringify({
-    ref: remote.ref,
-    status: remote.status,
-    amount: remote.amount,
-    txnId: remote.txnId,
-  })
-  const signature = gateway.sign(rawBody)
-  const { result } = await handleGatewayEvent(db, gateway, {
-    provider: payment.provider,
-    rawBody,
-    signature,
-    source: 'status_check',
-  })
-
-  const [updated] = await db
-    .select({ status: gatewayPayments.status })
-    .from(gatewayPayments)
-    .where(eq(gatewayPayments.id, id))
-    .limit(1)
-
-  return { result, status: updated?.status ?? payment.status }
-}
-
-export async function listPaymentIssues(db: Database): Promise<PaymentIssueDto[]> {
-  const refundRows = await db
-    .select()
-    .from(gatewayPayments)
-    .where(and(isNotNull(gatewayPayments.refundRequiredAt), isNull(gatewayPayments.refundedAt)))
-    .orderBy(desc(gatewayPayments.refundRequiredAt))
-
-  const eventRows = await db
-    .select({
-      event: paymentEvents,
-      checkoutId: gatewayPayments.checkoutId,
-      expectedAmount: gatewayPayments.amount,
-    })
-    .from(paymentEvents)
-    .leftJoin(gatewayPayments, eq(paymentEvents.gatewayPaymentId, gatewayPayments.id))
-    .where(
-      inArray(paymentEvents.result, ['amount_mismatch', 'invalid_signature', 'unknown_payment']),
-    )
-    .orderBy(desc(paymentEvents.receivedAt))
-
-  const issues: PaymentIssueDto[] = [
-    ...refundRows.map((row) => ({
-      type: 'refund_required' as const,
-      gatewayPaymentId: row.id,
-      checkoutId: row.checkoutId,
-      provider: row.provider,
-      ref: row.ref,
-      amount: row.amount,
-      reportedAmount: null,
-      occurredAt: row.refundRequiredAt!.toISOString(),
-      note: 'Pembayaran diterima tetapi checkout sudah batal/kedaluwarsa atau sudah lunas',
-    })),
-    ...eventRows.map(({ event, checkoutId, expectedAmount }) => {
-      const type = event.result as 'amount_mismatch' | 'invalid_signature' | 'unknown_payment'
-      const note =
-        type === 'amount_mismatch'
-          ? 'Nominal dari gateway berbeda dengan tagihan'
-          : type === 'invalid_signature'
-            ? 'Signature webhook tidak valid'
-            : 'Referensi pembayaran tidak ditemukan di database'
-      return {
-        type,
-        gatewayPaymentId: event.gatewayPaymentId,
-        checkoutId: checkoutId ?? null,
-        provider: event.provider,
-        ref: event.ref,
-        amount: expectedAmount ?? null,
-        reportedAmount: event.reportedAmount,
-        occurredAt: event.receivedAt.toISOString(),
-        note,
-      }
-    }),
-  ]
-
-  issues.sort((a, b) => b.occurredAt.localeCompare(a.occurredAt))
-  return issues
-}
-
-export async function markGatewayPaymentRefunded(
-  db: Database,
-  id: string,
-): Promise<GatewayPaymentDto> {
-  const [existing] = await db
-    .select()
-    .from(gatewayPayments)
-    .where(eq(gatewayPayments.id, id))
-    .limit(1)
-  if (!existing) throw notFound('Pembayaran gateway')
-
-  if (!existing.refundRequiredAt || existing.refundedAt) {
-    throw new AppError(
-      409,
-      'NOT_REFUNDABLE',
-      'Pembayaran tidak membutuhkan refund atau sudah ditandai selesai',
-    )
-  }
-
-  const [updated] = await db
-    .update(gatewayPayments)
-    .set({ refundedAt: new Date() })
-    .where(and(eq(gatewayPayments.id, id), isNull(gatewayPayments.refundedAt)))
-    .returning()
-
-  if (!updated) {
-    throw new AppError(409, 'NOT_REFUNDABLE', 'Pembayaran sudah ditandai selesai di-refund')
-  }
-
-  return {
-    id: updated.id,
-    checkoutId: updated.checkoutId,
-    provider: updated.provider,
-    ref: updated.ref,
-    amount: updated.amount,
-    status: updated.status,
-    paidAt: updated.paidAt ? updated.paidAt.toISOString() : null,
-    refundRequiredAt: updated.refundRequiredAt ? updated.refundRequiredAt.toISOString() : null,
-    refundedAt: updated.refundedAt ? updated.refundedAt.toISOString() : null,
-  }
+  if (!gateway.simulate) throw new AppError(404, 'NOT_FOUND', 'Endpoint tidak ditemukan')
+  const remote = gateway.simulate(ref, status)
+  if (!remote) throw notFound('Pembayaran mock')
+  return applyRemoteStatus(db, gateway, remote, 'status_check')
 }

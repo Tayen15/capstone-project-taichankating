@@ -1,54 +1,142 @@
+import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 import { Elysia, t } from 'elysia'
+import type { AppContext } from '../../context.ts'
 import type { Database } from '../../db/client.ts'
-import type { AuthHelper } from '../../lib/auth.ts'
-import { errorModel } from '../../lib/errors.ts'
-import { StockDateQuery, stockModel } from './model.ts'
-import { deleteStock, listStocks, upsertStock } from './service.ts'
+import { dailyStocks, menuCategories, menus } from '../../db/schema.ts'
+import { rolesNote, security } from '../../lib/auth.ts'
+import { errorModel, notFound } from '../../lib/errors.ts'
+import { IsoDate, Uuid } from '../../lib/schema.ts'
 
-export const stocksModule = (db: Database, auth: AuthHelper) =>
+const STAFF = ['owner', 'cashier'] as const
+const OWNER = ['owner'] as const
+
+const StockItem = t.Object({
+  menuId: Uuid(),
+  menuName: t.String(),
+  category: t.String(),
+  limited: t.Boolean({ description: 'false = stok tidak dibatasi' }),
+  initialStock: t.Nullable(t.Integer({ minimum: 0 })),
+  remainingStock: t.Nullable(t.Integer({ minimum: 0 })),
+  soldOut: t.Boolean(),
+})
+const StockList = t.Object({ date: IsoDate, data: t.Array(StockItem) })
+
+const stockModel = new Elysia({ name: 'model.stock' }).model({ StockList })
+
+async function stockList(db: Database, date: string) {
+  const rows = await db
+    .select({
+      menuId: menus.menuId,
+      menuName: menus.name,
+      category: menuCategories.name,
+      initialStock: dailyStocks.initialStock,
+      remainingStock: dailyStocks.remainingStock,
+    })
+    .from(menus)
+    .innerJoin(menuCategories, eq(menuCategories.categoryId, menus.categoryId))
+    .leftJoin(
+      dailyStocks,
+      and(eq(dailyStocks.menuId, menus.menuId), eq(dailyStocks.stockDate, date)),
+    )
+    .where(isNull(menus.deactivatedAt))
+    .orderBy(asc(menuCategories.sortOrder), asc(menus.name))
+  return {
+    date,
+    data: rows.map((r) => ({
+      ...r,
+      limited: r.initialStock !== null,
+      soldOut: r.remainingStock === 0,
+    })),
+  }
+}
+
+export const stocksModule = ({ db, auth }: AppContext) =>
   new Elysia({ name: 'module.stocks', prefix: '/stocks', detail: { tags: ['Stok'] } })
+    .use(auth.plugin)
     .use(errorModel)
     .use(stockModel)
-    .get('', ({ query }) => listStocks(db, query.date), {
-      beforeHandle: auth.guard(['kasir', 'owner']),
-      query: StockDateQuery,
-      response: { 200: 'StockList', 401: 'ApiError', 403: 'ApiError' },
+    .get('/:date', ({ params }) => stockList(db, params.date), {
+      auth: STAFF,
+      params: t.Object({ date: IsoDate }),
+      response: { 200: 'StockList', 401: 'ApiError', 403: 'ApiError', 422: 'ApiError' },
       detail: {
-        operationId: 'listStocks',
-        summary: 'Daftar stok harian per menu',
-        description: 'Menu yang tidak ada di daftar berarti stoknya tidak dibatasi.',
+        operationId: 'getStocks',
+        summary: 'Stok harian semua menu aktif',
+        description: `Menu tanpa baris stok = tidak dibatasi. Stok berkurang otomatis saat pesanan dibuat & kembali saat batal. ${rolesNote(STAFF)}`,
+        security: security(STAFF),
       },
     })
-    .put('/:menuId', ({ params, body }) => upsertStock(db, params.menuId, body), {
-      beforeHandle: auth.guard(['kasir', 'owner']),
-      params: t.Object({ menuId: t.String() }),
-      body: 'StockUpsert',
-      parse: 'json',
-      response: {
-        200: 'Stock',
-        401: 'ApiError',
-        403: 'ApiError',
-        404: 'ApiError',
-        409: 'ApiError',
-        422: 'ApiError',
+    .put(
+      '/:date',
+      async ({ params, body }) => {
+        await db.transaction(async (tx) => {
+          for (const item of body.items) {
+            await tx
+              .insert(dailyStocks)
+              .values({
+                menuId: item.menuId,
+                stockDate: params.date,
+                initialStock: item.initialStock,
+                remainingStock: item.initialStock,
+              })
+              .onConflictDoUpdate({
+                target: [dailyStocks.menuId, dailyStocks.stockDate],
+                // Stok awal diubah di tengah hari: sisa ikut bergeser sebesar selisihnya.
+                set: {
+                  remainingStock: sql`greatest(0, ${dailyStocks.remainingStock} + (excluded.initial_stock - ${dailyStocks.initialStock}))`,
+                  initialStock: sql`excluded.initial_stock`,
+                },
+              })
+          }
+        })
+        return stockList(db, params.date)
       },
-      detail: {
-        operationId: 'upsertStock',
-        summary: 'Atur atau perbarui stok harian menu',
+      {
+        auth: OWNER,
+        params: t.Object({ date: IsoDate }),
+        body: t.Object({
+          items: t.Array(
+            t.Object({ menuId: Uuid(), initialStock: t.Integer({ minimum: 0, maximum: 10_000 }) }),
+            {
+              minItems: 1,
+              maxItems: 100,
+            },
+          ),
+        }),
+        response: { 200: 'StockList', 401: 'ApiError', 403: 'ApiError', 422: 'ApiError' },
+        detail: {
+          operationId: 'setStocks',
+          summary: 'Atur stok awal menu untuk satu tanggal',
+          description: `Kalau stok sudah ada, sisa disesuaikan dengan selisih stok awal (porsi terjual tetap). ${rolesNote(OWNER)}`,
+          security: security(OWNER),
+        },
       },
-    })
-    .delete('/:menuId', ({ params, query }) => deleteStock(db, params.menuId, query.date), {
-      beforeHandle: auth.guard(['kasir', 'owner']),
-      params: t.Object({ menuId: t.String() }),
-      query: StockDateQuery,
-      response: {
-        200: 'StockDeleteResult',
-        401: 'ApiError',
-        403: 'ApiError',
-        404: 'ApiError',
+    )
+    .delete(
+      '/:date/:menuId',
+      async ({ params }) => {
+        const removed = await db
+          .delete(dailyStocks)
+          .where(and(eq(dailyStocks.stockDate, params.date), eq(dailyStocks.menuId, params.menuId)))
+          .returning({ id: dailyStocks.stockId })
+        if (removed.length === 0) throw notFound('Stok menu pada tanggal itu')
+        return stockList(db, params.date)
       },
-      detail: {
-        operationId: 'deleteStock',
-        summary: 'Hapus batas stok harian menu (kembali tak terbatas)',
+      {
+        auth: OWNER,
+        params: t.Object({ date: IsoDate, menuId: Uuid() }),
+        response: {
+          200: 'StockList',
+          401: 'ApiError',
+          403: 'ApiError',
+          404: 'ApiError',
+          422: 'ApiError',
+        },
+        detail: {
+          operationId: 'removeStock',
+          summary: 'Hapus batas stok menu (jadi tidak dibatasi)',
+          description: rolesNote(OWNER),
+          security: security(OWNER),
+        },
       },
-    })
+    )

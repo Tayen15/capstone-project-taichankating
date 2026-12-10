@@ -1,15 +1,12 @@
 # Taichan Kating — Capstone Dicoding Asah A26-CS110
 
-Aplikasi pencatatan pesanan, antrean, dan rekap penjualan untuk UMKM **Taichan Kating** (Dramaga, Bogor). Menggantikan catatan manual: kasir mencatat pesanan, dapur melihat antrean FIFO, pembeli memantau nomor antrean dari HP, owner melihat rekap harian dan dasbor omzet.
+Backend untuk UMKM **Taichan Kating** (warung sate taichan, Dramaga, Bogor, buka 18.00–23.59 WIB): pencatatan pesanan kasir, antrean dapur FIFO, pesan mandiri lewat **QR meja** dengan pembayaran **QRIS online (Ngonlenin)**, posisi antrean pembeli, rekap & dasbor penjualan, analitik DS, dan layanan Gen AI untuk bot chat. Front-end dibangun terpisah dari kontrak OpenAPI.
 
-| Halaman               | Untuk     | Isi                                                                           |
-| --------------------- | --------- | ----------------------------------------------------------------------------- |
-| `/kasir`              | Kasir     | Pilih menu, level pedas, jenis pesanan, bayar QRIS/tunai, dapat nomor antrean |
-| `/dapur`              | Dapur     | Antrean FIFO, ubah status, catat bayar, checklist bumbu bungkus               |
-| `/antrean?order=<id>` | Pembeli   | Nomor antrean, posisi, status real-time                                       |
-| `/layar`              | TV warung | Nomor yang sedang dibuat dan siap diambil                                     |
-| `/rekap`              | Owner     | Rekap harian: omzet, pesanan, rata-rata transaksi, per menu, per jam (T36)    |
-| `/dasbor`             | Owner     | Tren omzet, pertumbuhan, menu terlaris, jam & hari ramai, kanal (T37)         |
+| Layanan                   | Isi                                                                      | Docs                                                          |
+| ------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| `apps/api` (Bun + Elysia) | Kasir, antrean, QR meja, pembayaran & webhook, stok, meja, akun, laporan | `GET /docs`, [`docs/api-reference.md`](docs/api-reference.md) |
+| `ds/api` (FastAPI)        | Analitik dasbor penjual: KPI, insight, tren, perkiraan, menu, jam ramai  | [`ds/api/README.md`](ds/api/README.md)                        |
+| `ai/` (FastAPI)           | Klasifikasi intent & ekstraksi pesanan dari chat                         | [`ai/README.md`](ai/README.md)                                |
 
 ## Diagram
 
@@ -19,29 +16,25 @@ Semua diagram ditulis dengan Mermaid, jadi GitHub menampilkannya langsung dan bi
 
 ```mermaid
 flowchart LR
-  subgraph Pengguna
-    KS["Kasir, dapur, owner<br/>(browser)"]
-    PB["Pembeli<br/>(HP)"]
-    TG["Pembeli via Telegram"]
+  subgraph Klien
+    FE["Front-end<br/>(kasir, dapur, layar, pembeli)"]
+    BOT["Bot WhatsApp / Telegram"]
   end
-  WEB["Web<br/>Astro + React"]
-  API["API<br/>Elysia + Drizzle"]
-  DB[("PostgreSQL")]
-  BOT["Bot Telegram"]
-  AI["Layanan AI<br/>FastAPI"]
-  DS["DS<br/>notebook + data"]
+  API["apps/api<br/>Elysia"]
+  DB[("PostgreSQL<br/>skema + fungsi SQL")]
+  NG["Ngonlenin<br/>QRIS"]
+  DSA["ds/api<br/>analytics"]
+  AI["ai/<br/>intent & ekstraksi"]
 
-  KS --> WEB
-  PB --> WEB
-  WEB -->|Eden, HTTP| API
-  API --> DB
-  TG -.-> BOT
-  BOT -.->|intent, ekstraksi| AI
-  BOT -.->|POST /v1/orders| API
-  DS -->|seed + angka acuan| DB
+  FE -->|Bearer token / publik| API
+  BOT -->|x-api-key| API
+  BOT -.-> AI
+  API -->|fungsi SQL atomik| DB
+  API -->|buat & cek QRIS| NG
+  NG -->|webhook ditandatangani| API
+  DSA -->|read-only| DB
+  FE --> DSA
 ```
-
-Garis putus-putus belum jalan: bot Telegram (T26, T35) dan model AI (T25–T31) masih dikerjakan tim Gen AI.
 
 ### Peran Data Science ke semua role
 
@@ -63,134 +56,101 @@ flowchart TB
   DS --> OW
 ```
 
-| Role       | Dari DS                                                             | Di repo                                                                   |
-| ---------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| Full-Stack | Data awal database, angka acuan untuk test laporan                  | `apps/api/seed/*.csv` (`bun run db:seed`), `apps/api/test/fixtures/*.csv` |
-| Gen AI     | Menu untuk latih/uji model, FAQ, dataset chat berlabel intent (T24) | `GET /v1/menus`, `apps/api/seed/menus.csv`; FAQ dan T24 menyusul          |
-| Owner UMKM | Jawaban pertanyaan bisnis dan rekomendasi                           | Kesimpulan notebook, analytics API `ds/api`, `/rekap` dan `/dasbor`       |
-| Semua role | Definisi omzet, pesanan, rata-rata transaksi                        | [`docs/api-contract.md`](docs/api-contract.md#definisi-angka)             |
-
-### User flow satu pesanan
-
-```mermaid
-flowchart LR
-  A["Pembeli pesan<br/>di warung atau WhatsApp"] --> B["Kasir catat<br/>/kasir, dapat nomor antrean"]
-  B --> C["Dapur memasak<br/>/dapur: antre → diproses → siap"]
-  C --> D["Pembeli ambil<br/>pantau /antrean dan /layar"]
-  D --> E["Bayar, selesai<br/>tunai atau QRIS"]
-  E --> F["Owner cek rekap<br/>/rekap dan /dasbor"]
-
-  classDef pembeli fill:#E1F5EE,stroke:#0F6E56,color:#085041
-  classDef staf fill:#EEEDFE,stroke:#534AB7,color:#3C3489
-  class A,D pembeli
-  class B,C,E,F staf
-```
-
-Pembayaran bisa dicatat di kasir saat memesan atau belakangan di dapur.
-
-### Sequence diagram
+### Alur pesanan
 
 ```mermaid
 sequenceDiagram
   actor P as Pembeli
-  participant K as Kasir (/kasir)
-  participant D as Dapur (/dapur)
+  participant K as Kasir / Bot
   participant A as API
-  participant DB as Postgres
-  actor O as Owner
-  participant DS as DS (notebook)
+  participant DB as Postgres (fungsi SQL)
+  participant N as Ngonlenin
 
-  P->>K: Pesan menu
-  K->>A: POST /v1/orders
-  A->>DB: Simpan, hitung harga, beri nomor antrean
-  A-->>K: Pesanan + nomor antrean
-  K-->>P: Nomor + link /antrean?order=id
-  loop Tiap 5 detik
-    D->>A: GET /v1/orders?date=hari ini
-    P->>A: GET /v1/queue/{id}
+  rect rgb(245,245,245)
+  note over P,DB: Kasir / WhatsApp
+  K->>A: POST /v1/orders (Idempotency-Key)
+  A->>DB: create_order → harga, stok, nomor antrean
+  A-->>K: Pesanan #nomor (+ bayar tunai/QRIS kasir)
   end
-  D->>A: PATCH /v1/orders/{id}/status (diproses, siap)
-  A-->>P: Posisi dan status berubah
-  D->>A: POST /v1/orders/{id}/payments (tunai/QRIS)
-  D->>A: PATCH /v1/orders/{id}/status (selesai)
-  O->>A: GET /v1/reports/daily, /v1/reports/summary
-  A->>DB: Hitung omzet (definisi sama dengan DS)
-  A-->>O: Rekap dan dasbor
-  DS->>DB: Ambil transaksi nyata (nanti)
-  DS-->>O: Insight dan rekomendasi
-```
 
-- Semua halaman hanya bicara ke API; harga dan total dihitung server dari database.
-- Polling 5 detik = `LIVE_INTERVAL` di `apps/web/src/lib/query/options.ts`. Belum memakai websocket.
-- DS membaca database SQL `taichan_kating` (data dummy dari `taichan_kating_full.sql`) lewat notebook dan layanan analytics `ds/api`.
+  rect rgb(245,245,245)
+  note over P,N: QR meja (wajib bayar dulu)
+  P->>A: POST /v1/qr/{token}/orders
+  A->>DB: create_qr_order + create_payment(gateway)
+  A->>N: POST external/payments (orderReference = payment_id)
+  A-->>P: QRIS
+  P->>N: Bayar
+  N->>A: webhook payment.paid (HMAC)
+  A->>N: GET external/payments/{ref} (konfirmasi)
+  A->>DB: apply_payment_event → lunas → nomor antrean
+  end
+
+  loop Dapur
+    K->>A: POST /v1/orders/{id}/stage (processing → ready → completed)
+  end
+  P->>A: GET /v1/queue/orders/{id}
+```
 
 ### Status pesanan
 
 ```mermaid
 stateDiagram-v2
-  [*] --> antre: pesanan dibuat
-  antre --> diproses
-  antre --> dibatalkan
-  diproses --> siap
-  diproses --> dibatalkan
-  siap --> selesai: harus sudah lunas
-  selesai --> [*]
-  dibatalkan --> [*]
+  [*] --> awaiting_payment: QR meja
+  [*] --> queued: kasir / bot
+  awaiting_payment --> queued: lunas (nomor antrean)
+  awaiting_payment --> cancelled: tidak dibayar 15 menit
+  queued --> processing
+  processing --> ready
+  ready --> completed: harus lunas
+  queued --> cancelled: belum lunas, wajib alasan
+  processing --> cancelled: belum lunas, wajib alasan
+  completed --> [*]
+  cancelled --> [*]
 ```
 
-Aturan ini ada di `ORDER_STATUS_TRANSITIONS` (`packages/shared/src/domain.ts`) dan dicek API. Status bayar (`belum_bayar` → `lunas`) terpisah dari status pesanan.
+Status tidak disimpan di database: diturunkan dari kolom `queued_at`, `processing_at`, `ready_at`, `completed_at`, `cancelled_at`. Urutan dijaga trigger SQL; API hanya memanggil `set_order_stage`.
 
 ### Skema database
 
 ```mermaid
 erDiagram
+  MENU_CATEGORIES ||--o{ MENUS : berisi
   MENUS ||--o{ ORDER_ITEMS : "dipesan di"
+  MENUS ||--o{ DAILY_STOCKS : "stok harian"
   ORDERS ||--|{ ORDER_ITEMS : berisi
-  ORDERS ||--o| PAYMENTS : "dibayar lewat"
+  ORDERS ||--o{ PAYMENTS : "percobaan bayar"
+  PAYMENTS ||--o{ PAYMENT_EVENTS : "kabar gateway"
+  ORDERS ||--o{ ORDER_CONDIMENT_CHECKS : checklist
+  CONDIMENTS ||--o{ ORDER_CONDIMENT_CHECKS : ""
+  DINING_TABLES ||--o{ ORDERS : "QR meja"
+  DAILY_QUEUE_COUNTERS ||--o{ ORDERS : "nomor antrean"
+  USERS ||--o{ ORDERS : "dibuat oleh"
+  ORDERS ||--o{ WA_MESSAGES : terkait
 
-  MENUS {
-    text id PK "M01-M13"
-    text name
-    enum category "sate, minuman, pelengkap, add_on"
-    int price "rupiah"
-    bool is_active
-  }
   ORDERS {
-    uuid id PK
-    text code UK "TK-20261204-007"
-    date business_date "tanggal WIB"
-    int queue_number "unik per tanggal"
-    text customer_name
-    enum order_source "kasir, whatsapp, telegram"
-    enum order_type "makan_di_tempat, bungkus, pickup_gojek"
-    enum status
-    enum payment_status "belum_bayar, lunas"
-    int total_price "dihitung server"
-    jsonb takeaway_checklist
-  }
-  ORDER_ITEMS {
-    serial id PK
-    uuid order_id FK
-    text menu_id FK
-    text menu_name "snapshot"
-    int quantity
-    int price "snapshot"
-    int subtotal
-    enum spice_level
-    bool sambal_dipisah
-    text note
+    uuid order_id PK "uuidv7"
+    date business_date "WIB"
+    int queue_number "null sampai lunas (QR)"
+    varchar order_source "cashier, whatsapp, qr_table"
+    varchar order_type "dine_in, takeaway, gojek_pickup"
+    int total_amount "trigger = SUM(subtotal)"
+    timestamptz queued_at
+    timestamptz processing_at
+    timestamptz ready_at
+    timestamptz completed_at
+    timestamptz cancelled_at
   }
   PAYMENTS {
-    uuid id PK
-    uuid order_id FK, UK
-    enum method "tunai, qris"
-    int amount
-    text reference "sandbox T18"
+    uuid payment_id PK "= gateway_ref"
+    varchar method "cash, qris_manual, gateway"
+    int amount "= total pesanan"
     timestamptz paid_at
+    timestamptz expired_at
+    timestamptz refund_required_at
   }
 ```
 
-Sumber: `apps/api/src/db/schema.ts`. Nama kolom sama dengan `apps/api/seed/DATA_DICTIONARY.md`, kecuali `order_details` di data DS menjadi `order_items` di database.
+Sumber: [`apps/api/drizzle/0000_taichan_schema.sql`](apps/api/drizzle/0000_taichan_schema.sql) (asal `taichan_kating_full.sql`): 13 tabel, trigger integritas, fungsi transaksi (`create_order`, `create_qr_order`, `set_order_stage`, `create_payment`, `apply_payment_event`, …), dan view (`v_daily_sales`, `v_menu_sales_daily`, `v_queue_board`, `v_order_lead_time`, `v_payment_issues`).
 
 ## Tim
 
@@ -207,22 +167,20 @@ Sumber: `apps/api/src/db/schema.ts`. Nama kolom sama dengan `apps/api/seed/DATA_
 
 ## Stack
 
-| Bagian               | Teknologi                                                                                                |
-| -------------------- | -------------------------------------------------------------------------------------------------------- |
-| Monorepo             | Bun workspaces, TypeScript 6 strict, oxlint, oxfmt                                                       |
-| API (`apps/api`)     | Elysia, Drizzle ORM, PostgreSQL 17, OpenAPI (`/openapi`)                                                 |
-| Web (`apps/web`)     | Astro (static) + React islands, Tailwind CSS v4, komponen shadcn/radix, TanStack Query + Table, Recharts |
-| FE ↔ BE              | Eden Treaty: tipe request/response diambil langsung dari kode API, tanpa generate                        |
-| Gen AI (`ai/`)       | FastAPI, Pydantic                                                                                        |
-| Data Science (`ds/`) | Python, pandas, Jupyter, FastAPI (analytics API)                                                         |
+| Bagian               | Teknologi                                                                          |
+| -------------------- | ---------------------------------------------------------------------------------- |
+| Monorepo             | Bun workspaces, TypeScript 6 strict, oxlint, oxfmt                                 |
+| API (`apps/api`)     | Elysia, Drizzle ORM, PostgreSQL 17/18, fungsi PL/pgSQL, OpenAPI + Scalar (`/docs`) |
+| Pembayaran           | Ngonlenin QRIS (webhook HMAC + konfirmasi API)                                     |
+| Gen AI (`ai/`)       | FastAPI, Pydantic, scikit-learn                                                    |
+| Data Science (`ds/`) | Python, pandas, Jupyter, FastAPI (analytics API)                                   |
 
 ```text
-apps/api          REST API + skema DB + migrasi
-apps/web          Front-end
-packages/shared   Enum domain, label, format rupiah/tanggal (dipakai api & web)
+apps/api          REST API: skema & fungsi SQL (drizzle/), seed SQL, modul per domain
+packages/shared   Enum domain (sesuai CHECK SQL), label Indonesia, format rupiah/tanggal
 ai/               Layanan intent & ekstraksi pesanan untuk bot
-ds/               Notebook analisis + analytics API (baca DB SQL)
-docs/             Kontrak API lintas tim + openapi.json
+ds/               Notebook analisis + analytics API (baca DB yang sama)
+docs/             Kontrak lintas tim, openapi.json, api-reference.md (dibuat dari kode)
 ```
 
 ## Menjalankan lokal
@@ -231,72 +189,72 @@ Butuh [Bun](https://bun.sh) ≥ 1.4 dan Docker (untuk Postgres).
 
 ```bash
 bun install
-cp .env.example .env
+cp .env.example .env   # isi AUTH_SECRET: openssl rand -hex 32
 bun run db:up          # Postgres di localhost:5432
-bun run db:migrate     # buat tabel
-bun run db:seed        # 13 menu + 57 hari data sintetis dari apps/api/seed
-bun run dev            # API http://localhost:3000  ·  Web http://localhost:4321
+bun run db:migrate     # skema, trigger, fungsi, view
+bun run db:seed        # menu, meja, akun uji + 2.600 pesanan dummy
+bun run dev            # API http://localhost:3000 · docs http://localhost:3000/docs
 ```
 
-- Dokumentasi API interaktif: http://localhost:3000/openapi
-- Semua dalam Docker (mirip produksi): `docker compose --profile full up --build`
-- Hanya menu tanpa data penjualan: `bun run --filter @taichan/api db:seed -- --menus-only`
+- Akun uji (seed, **hanya dev**): `owner`, `kasir1`, `kasir2`, password `kating123`.
+- `PAYMENT_PROVIDER=mock` (default dev): QRIS palsu + `POST /v1/payments/mock/{ref}/pay` untuk simulasi bayar.
+- Semua dalam Docker: `docker compose --profile full up --build`.
+- Hanya master data (tanpa transaksi dummy): `bun run db:seed -- --master-only`.
 
 ## Perintah
 
-| Perintah                           | Fungsi                                                |
-| ---------------------------------- | ----------------------------------------------------- |
-| `bun run check`                    | Format, lint, typecheck, test. Jalankan sebelum push. |
-| `bun run fmt` · `bun run lint:fix` | Rapikan format / perbaiki lint                        |
-| `bun run test`                     | Test API (PGlite, tanpa Docker), shared, web          |
-| `bun run build`                    | Build API dan web                                     |
-| `bun run db:generate`              | Buat migrasi setelah ubah `apps/api/src/db/schema.ts` |
-| `bun run openapi:export`           | Perbarui `docs/openapi.json`                          |
+| Perintah                                        | Fungsi                                                             |
+| ----------------------------------------------- | ------------------------------------------------------------------ |
+| `bun run check`                                 | Format, lint, typecheck, test. Jalankan sebelum push.              |
+| `bun run fmt` · `bun run lint:fix`              | Rapikan format / perbaiki lint                                     |
+| `bun run test`                                  | Test API (PGlite + skema & seed SQL asli, tanpa Docker) dan shared |
+| `bun run db:generate -- --custom --name <nama>` | Migrasi SQL baru                                                   |
+| `bun run openapi:export`                        | Perbarui `docs/openapi.json` & `docs/api-reference.md`             |
 
 AI dan DS memakai Python; lihat [`ai/README.md`](ai/README.md) dan [`ds/README.md`](ds/README.md).
 
 ## Dokumentasi
 
-| Dokumen                                                                | Isi                                               |
-| ---------------------------------------------------------------------- | ------------------------------------------------- |
-| [`docs/api-contract.md`](docs/api-contract.md)                         | Kontrak lintas tim (Full-Stack, Gen AI, DS)       |
-| [`docs/demo-umkm.md`](docs/demo-umkm.md)                               | Skenario demo ke UMKM dan lembar feedback         |
-| [`ds/README.md`](ds/README.md)                                         | Notebook analisis, sumber data SQL                |
-| [`ds/api/README.md`](ds/api/README.md)                                 | Analytics API untuk dasbor penjual                |
-| [`apps/api/seed/DATA_DICTIONARY.md`](apps/api/seed/DATA_DICTIONARY.md) | Kolom CSV seed apps/api (data sintetis)           |
-| [`ai/README.md`](ai/README.md)                                         | Layanan intent dan ekstraksi pesanan              |
-| [`AGENTS.md`](AGENTS.md)                                               | Aturan kode untuk anggota tim dan AI coding agent |
-
-## Kontrak API
-
-[`docs/api-contract.md`](docs/api-contract.md): endpoint, format error, alur status pesanan, definisi omzet/pesanan/rata-rata, kontrak bot Telegram dan layanan AI. Spesifikasi mesin: [`docs/openapi.json`](docs/openapi.json), dibuat dari kode dan dicek CI.
-
-Angka rekap dan dasbor memakai definisi yang sama dengan DS. Test API membandingkan hasil endpoint dengan `apps/api/test/fixtures/*.csv` untuk setiap hari data.
+| Dokumen                                          | Isi                                                                               |
+| ------------------------------------------------ | --------------------------------------------------------------------------------- |
+| [`docs/api-contract.md`](docs/api-contract.md)   | Aturan lintas tim: auth, error, status, pembayaran & webhook, definisi angka, bot |
+| [`docs/api-reference.md`](docs/api-reference.md) | Referensi semua endpoint (dibuat otomatis dari kode)                              |
+| [`docs/openapi.json`](docs/openapi.json)         | Spesifikasi OpenAPI 3 untuk generator client & Postman                            |
+| [`apps/api/README.md`](apps/api/README.md)       | Arsitektur API, perintah, ringkasan keamanan                                      |
+| [`docs/demo-umkm.md`](docs/demo-umkm.md)         | Skenario demo ke UMKM dan lembar feedback                                         |
+| [`ds/README.md`](ds/README.md)                   | Notebook analisis, sumber data SQL                                                |
+| [`ds/api/README.md`](ds/api/README.md)           | Analytics API untuk dasbor penjual                                                |
+| [`ai/README.md`](ai/README.md)                   | Layanan intent dan ekstraksi pesanan                                              |
+| [`AGENTS.md`](AGENTS.md)                         | Aturan kode untuk anggota tim dan AI coding agent                                 |
 
 ## Deploy
 
-Semua bisa di free tier. Urutan: database → API → web → AI.
+Semua bisa di free tier. Urutan: database → API → webhook Ngonlenin → analytics/AI.
 
-1. **Postgres**: buat database di Neon atau Supabase, ambil connection string. Kalau memakai pooler mode transaction, set `DB_PREPARE=false`.
-2. **API** (Render / Railway / Fly.io, dari `apps/api/Dockerfile`, build context root repo):
+1. **Postgres** (Supabase / Neon): pakai URL session pooler (port 5432). Jalankan `bun run db:migrate` dengan `DATABASE_URL` production (DB yang sudah dimuat `taichan_kating_full.sql` otomatis di-baseline), lalu `bun run db:seed -- --master-only`. Ganti password akun uji.
+2. **API** (Render / Railway / Fly.io, `apps/api/Dockerfile`, build context root repo). Env minimal (lengkap di [`.env.example`](.env.example)):
 
-   | Env              | Isi                                               |
-   | ---------------- | ------------------------------------------------- |
-   | `DATABASE_URL`   | Connection string Postgres                        |
-   | `CORS_ORIGINS`   | URL web, mis. `https://taichan-kating.vercel.app` |
-   | `RUN_MIGRATIONS` | `true` (migrasi otomatis saat start)              |
-   | `PORT`           | Biasanya diisi platform                           |
+   | Env                | Isi                                                                                    |
+   | ------------------ | -------------------------------------------------------------------------------------- |
+   | `NODE_ENV`         | `production`                                                                           |
+   | `DATABASE_URL`     | Connection string Postgres                                                             |
+   | `AUTH_SECRET`      | `openssl rand -hex 32`                                                                 |
+   | `SERVICE_API_KEY`  | Kunci bot, `openssl rand -hex 32`                                                      |
+   | `CORS_ORIGINS`     | URL front-end                                                                          |
+   | `TRUST_PROXY`      | `true` (di belakang proxy platform)                                                    |
+   | `PAYMENT_PROVIDER` | `ngonlenin` + `NGONLENIN_MERCHANT_ID`, `NGONLENIN_API_KEY`, `NGONLENIN_WEBHOOK_SECRET` |
+   | `RUN_MIGRATIONS`   | `true` (opsional, migrasi saat start)                                                  |
 
-   Healthcheck: `GET /health`. Isi data awal sekali dari lokal: `DATABASE_URL=<url produksi> bun run db:seed -- --menus-only`.
+   Healthcheck: `GET /health`. API menolak start kalau setelan production tidak aman.
 
-3. **Web** (Vercel / Cloudflare Pages / Netlify): root repo, install `bun install`, build `bun run --filter @taichan/web build`, output `apps/web/dist`, env build `PUBLIC_API_URL=<url API>`. Atau Docker: `apps/web/Dockerfile` (nginx, port 4321).
-4. **AI** (Render / Hugging Face Spaces): `ai/Dockerfile`, build context `ai/`.
+3. **Webhook Ngonlenin**: dashboard Ngonlenin → Webhooks → Endpoints → `https://<api>/v1/webhooks/ngonlenin`, event `payment.paid` & `payment.expired`.
+4. **Analytics** (`ds/api/Dockerfile`) dan **AI** (`ai/Dockerfile`): Render / Hugging Face Spaces.
 
 ## Kontribusi
 
-- Branch dari `dev`: `feat/<scope>-<nama>`, `fix/<scope>-<nama>`, `docs/<nama>`. Scope: `api`, `web`, `shared`, `ai`, `ds`, `docs`, `ci`.
-- Commit: [Conventional Commits](https://www.conventionalcommits.org/id/v1.0.0/), mis. `feat(web): add queue board`.
-- PR ke `dev`, isi template, minimal 1 reviewer, CI harus hijau. Dilarang push langsung ke `main` dan `dev`.
+- Branch dari `dev`: `feat/<scope>-<nama>`, `fix/<scope>-<nama>`, `docs/<nama>`. Scope: `api`, `shared`, `ai`, `ds`, `docs`, `ci`.
+- Commit: [Conventional Commits](https://www.conventionalcommits.org/id/v1.0.0/), mis. `feat(api): add stock endpoint`.
+- PR ke `dev`, isi template, minimal 1 reviewer, CI harus hijau.
 - `main` hanya menerima PR dari `dev` untuk rilis.
 - Panduan untuk AI coding agent dan aturan kode lengkap: [`AGENTS.md`](AGENTS.md).
 
@@ -307,4 +265,4 @@ Semua bisa di free tier. Urutan: database → API → web → AI.
 
 ## Sumber data
 
-Analisis DS (`ds/`) membaca database SQL `taichan_kating` berisi data dummy dari `taichan_kating_full.sql` (1 Sep – 23 Nov 2026). Seed `apps/api` memakai data sintetis lama di `apps/api/seed` (5 Okt – 30 Nov 2026). Menu dan harga dari Instagram Taichan Kating; pola transaksinya data dummy. Rincian: [`ds/README.md`](ds/README.md).
+Database memakai skema dan data dummy `taichan_kating_full.sql` (2.600 pesanan, 1 Sep – 23 Nov 2026), dipakai bersama oleh API, analytics `ds/api`, dan notebook DS. Menu & harga dari Instagram Taichan Kating; pola transaksinya data dummy. Rincian: [`ds/README.md`](ds/README.md).

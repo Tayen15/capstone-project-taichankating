@@ -1,95 +1,157 @@
 import { Elysia, t } from 'elysia'
-import type { Database } from '../../db/client.ts'
-import type { AuthHelper } from '../../lib/auth.ts'
+import type { AppContext } from '../../context.ts'
+import { rolesNote, security } from '../../lib/auth.ts'
 import { errorModel } from '../../lib/errors.ts'
-import type { PaymentGateway } from '../../lib/payment-gateway.ts'
-import { paymentModel } from './model.ts'
+import { clientIp, enforceRateLimit, RateLimiter } from '../../lib/security.ts'
+import { Uuid } from '../../lib/schema.ts'
+import { MockPayInput, paymentModel } from './model.ts'
 import {
-  handleGatewayEvent,
-  listPaymentIssues,
-  markGatewayPaymentRefunded,
+  handleWebhook,
+  listIssues,
+  refundPayment,
   simulateMockPayment,
-  syncGatewayPayment,
+  syncPayment,
+  WEBHOOK_MAX_BYTES,
 } from './service.ts'
 
-export const paymentsModule = (db: Database, auth: AuthHelper, gateway: PaymentGateway) => {
-  const app = new Elysia({
-    name: 'module.payments',
-    prefix: '/payments',
-    detail: { tags: ['Pembayaran'] },
-  })
+const STAFF = ['owner', 'cashier'] as const
+const OWNER = ['owner'] as const
+const IdParam = t.Object({ id: Uuid('ID pembayaran') })
+
+export const paymentsModule = ({ db, auth, gateway }: AppContext) =>
+  new Elysia({ name: 'module.payments', prefix: '/payments', detail: { tags: ['Pembayaran'] } })
+    .use(auth.plugin)
     .use(errorModel)
     .use(paymentModel)
-    .post(
-      '/webhook/:provider',
-      ({ params, body, headers }) =>
-        handleGatewayEvent(db, gateway, {
-          provider: params.provider,
-          rawBody: body,
-          signature: headers['x-ngonlenin-signature'] ?? headers['x-signature'],
-          timestamp: headers['x-ngonlenin-timestamp'],
-          nextSignature: headers['x-ngonlenin-signature-next'],
-          source: 'webhook',
-        }),
-      {
-        params: t.Object({ provider: t.String() }),
-        body: t.String(),
-        parse: 'text',
-        response: { 200: 'WebhookResponse', 400: 'ApiError' },
-        detail: {
-          operationId: 'handlePaymentWebhook',
-          summary: 'Terima webhook payment gateway (publik, diverifikasi HMAC)',
-        },
-      },
-    )
-    .post('/gateway/:id/sync', ({ params }) => syncGatewayPayment(db, gateway, params.id), {
-      params: t.Object({ id: t.String({ format: 'uuid' }) }),
-      response: { 200: 'PaymentSyncResponse', 404: 'ApiError', 502: 'ApiError' },
-      detail: {
-        operationId: 'syncGatewayPayment',
-        summary: 'Sinkronkan status pembayaran dari API gateway (publik)',
-      },
-    })
-    .get('/issues', () => listPaymentIssues(db), {
-      beforeHandle: auth.guard(['owner']),
-      response: { 200: 'PaymentIssueList', 401: 'ApiError', 403: 'ApiError' },
-      detail: {
-        operationId: 'listPaymentIssues',
-        summary: 'Daftar masalah pembayaran (refund tertunda, nominal/signature bermasalah)',
-      },
-    })
-    .patch('/gateway/:id/refund', ({ params }) => markGatewayPaymentRefunded(db, params.id), {
-      beforeHandle: auth.guard(['owner']),
-      params: t.Object({ id: t.String({ format: 'uuid' }) }),
+    .post('/:id/sync', ({ params }) => syncPayment(db, gateway, params.id), {
+      auth: STAFF,
+      params: IdParam,
       response: {
-        200: 'GatewayPayment',
+        200: 'SyncResult',
         401: 'ApiError',
         403: 'ApiError',
         404: 'ApiError',
         409: 'ApiError',
+        422: 'ApiError',
+        502: 'ApiError',
+        503: 'ApiError',
       },
       detail: {
-        operationId: 'markGatewayPaymentRefunded',
-        summary: 'Tandai pembayaran bermasalah sudah di-refund oleh owner',
+        operationId: 'syncPayment',
+        summary: 'Cek ulang status pembayaran QRIS online ke Ngonlenin',
+        description:
+          'Untuk tombol "Cek pembayaran" di kasir saat webhook terlambat. Status diambil dari API Ngonlenin ' +
+          `lalu diterapkan dengan aturan yang sama seperti webhook. ${rolesNote(STAFF)}`,
+        security: security(STAFF),
       },
     })
+    .post('/:id/refund', ({ params }) => refundPayment(db, params.id), {
+      auth: OWNER,
+      params: IdParam,
+      response: {
+        200: 'Payment',
+        401: 'ApiError',
+        403: 'ApiError',
+        404: 'ApiError',
+        409: 'ApiError',
+        422: 'ApiError',
+      },
+      detail: {
+        operationId: 'markPaymentRefunded',
+        summary: 'Tandai dana "perlu refund" sudah dikembalikan ke pembeli',
+        description: `Hanya untuk pembayaran berstatus refund_required. ${rolesNote(OWNER)}`,
+        security: security(OWNER),
+      },
+    })
+    .get('/issues', async () => ({ data: await listIssues(db) }), {
+      auth: OWNER,
+      response: { 200: 'PaymentIssueList', 401: 'ApiError', 403: 'ApiError' },
+      detail: {
+        operationId: 'listPaymentIssues',
+        summary: 'Masalah pembayaran yang perlu dicek owner',
+        description:
+          'Dari view `v_payment_issues`: perlu refund, nominal tidak cocok, signature webhook tidak valid, ' +
+          `ref tidak dikenal. ${rolesNote(OWNER)}`,
+        security: security(OWNER),
+      },
+    })
+    .use((app) =>
+      // Simulasi bayar hanya ada saat provider mock (dev/test). Di production provider mock ditolak env.
+      gateway.provider === 'mock'
+        ? app.post(
+            '/mock/:ref/pay',
+            async ({ params, body }) => {
+              const applied = await simulateMockPayment(
+                db,
+                gateway,
+                params.ref,
+                body?.status ?? 'paid',
+              )
+              return { received: true as const, result: applied.result }
+            },
+            {
+              params: t.Object({ ref: t.String({ maxLength: 128 }) }),
+              body: t.Optional(MockPayInput),
+              response: { 200: 'WebhookAck', 404: 'ApiError' },
+              detail: {
+                operationId: 'simulateMockPayment',
+                summary: '[DEV] Simulasikan pembeli membayar QRIS mock',
+                description: 'Hanya tersedia saat PAYMENT_PROVIDER=mock (dev & test).',
+              },
+            },
+          )
+        : app,
+    )
 
-  if (gateway.provider === 'mock') {
-    app.post(
-      '/mock/:ref/simulate',
-      ({ params, body }) => simulateMockPayment(db, gateway, params.ref, body),
+export const webhooksModule = ({ db, gateway, config }: AppContext) => {
+  const limiter = new RateLimiter(300, 60_000)
+  return new Elysia({ name: 'module.webhooks', prefix: '/webhooks', detail: { tags: ['Webhook'] } })
+    .use(errorModel)
+    .use(paymentModel)
+    .post(
+      '/ngonlenin',
+      async ({ body, request, server, set }) => {
+        enforceRateLimit(limiter, clientIp(request, server, config.trustProxy), set)
+        const rawBody = typeof body === 'string' ? body : JSON.stringify(body ?? null)
+        const { result } = await handleWebhook(db, gateway, { rawBody, headers: request.headers })
+        return { received: true as const, result }
+      },
       {
-        params: t.Object({ ref: t.String() }),
-        body: 'MockSimulateInput',
-        parse: 'json',
-        response: { 200: 'WebhookResponse', 400: 'ApiError', 422: 'ApiError' },
+        parse: 'text',
+        body: t.String({ maxLength: WEBHOOK_MAX_BYTES }),
+        headers: t.Object({
+          'x-ngonlenin-signature': t.Optional(
+            t.String({ description: 'HMAC-SHA256 raw body dengan secret endpoint webhook' }),
+          ),
+          'x-ngonlenin-signature-next': t.Optional(
+            t.String({ description: 'Tanda tangan dengan secret baru selama rotasi (24 jam)' }),
+          ),
+        }),
+        response: {
+          200: 'WebhookAck',
+          400: 'ApiError',
+          413: 'ApiError',
+          429: 'ApiError',
+          502: 'ApiError',
+          503: 'ApiError',
+        },
         detail: {
-          operationId: 'simulateMockPayment',
-          summary: 'Simulasikan status pembayaran gateway (khusus provider mock/sandbox)',
+          operationId: 'receiveNgonleninWebhook',
+          summary: 'Webhook pembayaran Ngonlenin (payment.paid, payment.expired)',
+          description: [
+            'Daftarkan URL ini di dashboard Ngonlenin (Webhooks → Endpoints) untuk event `payment.paid` dan',
+            '`payment.expired`, lalu simpan secret-nya di `NGONLENIN_WEBHOOK_SECRET`.',
+            '',
+            '**Keamanan:** tanda tangan `x-ngonlenin-signature` (dan `-next` saat rotasi secret) diverifikasi',
+            'dengan perbandingan waktu-konstan. Status lunas **tidak** diambil dari isi webhook: API selalu',
+            'mengonfirmasi status ke `GET /merchants/{id}/external/payments/{orderReference}` memakai API key',
+            'merchant, lalu menerapkannya lewat fungsi SQL `apply_payment_event` (idempoten, cek nominal,',
+            'aman dari webhook dobel / urutan terbalik). Webhook palsu tidak bisa membuat pesanan lunas.',
+            'Event dengan tanda tangan salah atau ref asing dicatat di `GET /v1/payments/issues`.',
+            '',
+            'Balasan 200 = diterima (termasuk duplikat). 503 = API Ngonlenin tidak bisa dihubungi, kirim ulang nanti.',
+          ].join('\n'),
         },
       },
     )
-  }
-
-  return app
 }

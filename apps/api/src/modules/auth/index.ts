@@ -1,46 +1,112 @@
 import { Elysia, t } from 'elysia'
-import type { Database } from '../../db/client.ts'
-import type { AuthHelper } from '../../lib/auth.ts'
-import { errorModel } from '../../lib/errors.ts'
-import { authModel } from './model.ts'
-import { createUser, getMe, listUsers, login, logout, updateUser } from './service.ts'
+import type { AppContext } from '../../context.ts'
+import { rolesNote, security } from '../../lib/auth.ts'
+import { AppError, errorModel } from '../../lib/errors.ts'
+import { clientIp, enforceRateLimit, RateLimiter } from '../../lib/security.ts'
+import { Uuid } from '../../lib/schema.ts'
+import { authModel, ChangePasswordInput } from './model.ts'
+import {
+  changePassword,
+  createUser,
+  getUser,
+  listUsers,
+  login,
+  toUserDto,
+  updateUser,
+} from './service.ts'
 
-export const authModule = (db: Database, auth: AuthHelper) =>
-  new Elysia({ name: 'module.auth', prefix: '/auth', detail: { tags: ['Auth'] } })
+const STAFF = ['owner', 'cashier'] as const
+const OWNER = ['owner'] as const
+
+export const authModule = ({ db, auth, config }: AppContext) => {
+  const perIp = new RateLimiter(20, 60_000)
+  const perUser = new RateLimiter(5, 5 * 60_000)
+
+  return new Elysia({ name: 'module.auth', prefix: '/auth', detail: { tags: ['Auth'] } })
+    .use(auth.plugin)
     .use(errorModel)
     .use(authModel)
-    .post('/login', ({ body }) => login(db, auth, body), {
-      body: 'LoginInput',
-      parse: 'json',
-      response: { 200: 'LoginResponse', 401: 'ApiError', 422: 'ApiError' },
-      detail: {
-        operationId: 'login',
-        summary: 'Login akun kasir / owner',
+    .post(
+      '/login',
+      async ({ body, request, server, set }) => {
+        const ip = clientIp(request, server, config.trustProxy)
+        enforceRateLimit(perIp, ip, set, 'Terlalu banyak percobaan login, coba lagi sebentar')
+        const userKey = `${body.username.trim().toLowerCase()}`
+        enforceRateLimit(
+          perUser,
+          userKey,
+          set,
+          'Terlalu banyak percobaan login untuk akun ini, tunggu 5 menit',
+        )
+        const result = await login(db, auth.options, body)
+        perUser.reset(userKey)
+        return result
       },
-    })
-    .post('/logout', ({ headers }) => logout(db, headers), {
-      response: { 200: 'LogoutResponse' },
-      detail: {
-        operationId: 'logout',
-        summary: 'Logout dan hapus sesi saat ini',
+      {
+        body: 'LoginInput',
+        response: { 200: 'LoginResult', 401: 'ApiError', 422: 'ApiError', 429: 'ApiError' },
+        detail: {
+          operationId: 'login',
+          summary: 'Login karyawan',
+          description:
+            'Mengembalikan token Bearer (berlaku `AUTH_TOKEN_TTL_HOURS`). Dibatasi 5 percobaan gagal per akun ' +
+            'per 5 menit dan 20 per IP per menit. Pesan error sama untuk username/password salah.',
+        },
       },
-    })
-    .get('/me', ({ headers }) => getMe(auth, headers), {
-      response: { 200: 'AuthUser', 401: 'ApiError' },
-      detail: {
-        operationId: 'getMe',
-        summary: 'Profil pengguna dari token bearer saat ini',
+    )
+    .get(
+      '/me',
+      async ({ principal }) => {
+        if (principal.kind !== 'user')
+          throw new AppError(403, 'FORBIDDEN', 'Hanya untuk akun karyawan')
+        return toUserDto(await getUser(db, principal.user.id))
       },
-    })
+      {
+        auth: STAFF,
+        response: { 200: 'User', 401: 'ApiError', 403: 'ApiError' },
+        detail: {
+          operationId: 'getMe',
+          summary: 'Profil akun yang sedang login',
+          security: security(STAFF),
+        },
+      },
+    )
+    .post(
+      '/change-password',
+      async ({ principal, body, set }) => {
+        if (principal.kind !== 'user')
+          throw new AppError(403, 'FORBIDDEN', 'Hanya untuk akun karyawan')
+        await changePassword(db, principal.user.id, body)
+        set.status = 204
+      },
+      {
+        auth: STAFF,
+        body: ChangePasswordInput,
+        response: { 204: t.Void(), 401: 'ApiError', 403: 'ApiError', 422: 'ApiError' },
+        detail: {
+          operationId: 'changePassword',
+          summary: 'Ganti password sendiri',
+          description: 'Semua token lama otomatis tidak berlaku; login ulang setelah ini.',
+          security: security(STAFF),
+        },
+      },
+    )
+}
 
-export const usersModule = (db: Database, auth: AuthHelper) =>
-  new Elysia({ name: 'module.users', prefix: '/users', detail: { tags: ['Auth'] } })
+export const usersModule = ({ db, auth }: AppContext) =>
+  new Elysia({ name: 'module.users', prefix: '/users', detail: { tags: ['Pengguna'] } })
+    .use(auth.plugin)
     .use(errorModel)
     .use(authModel)
-    .get('', () => listUsers(db), {
-      beforeHandle: auth.guard(['owner']),
+    .get('', async () => ({ data: await listUsers(db) }), {
+      auth: OWNER,
       response: { 200: 'UserList', 401: 'ApiError', 403: 'ApiError' },
-      detail: { operationId: 'listUsers', summary: 'Daftar akun pengguna' },
+      detail: {
+        operationId: 'listUsers',
+        summary: 'Daftar akun karyawan',
+        description: rolesNote(OWNER),
+        security: security(OWNER),
+      },
     })
     .post(
       '',
@@ -49,9 +115,8 @@ export const usersModule = (db: Database, auth: AuthHelper) =>
         return createUser(db, body)
       },
       {
-        beforeHandle: auth.guard(['owner']),
+        auth: OWNER,
         body: 'UserCreate',
-        parse: 'json',
         response: {
           201: 'User',
           401: 'ApiError',
@@ -59,14 +124,18 @@ export const usersModule = (db: Database, auth: AuthHelper) =>
           409: 'ApiError',
           422: 'ApiError',
         },
-        detail: { operationId: 'createUser', summary: 'Tambah akun pengguna baru' },
+        detail: {
+          operationId: 'createUser',
+          summary: 'Tambah akun karyawan',
+          description: rolesNote(OWNER),
+          security: security(OWNER),
+        },
       },
     )
-    .patch('/:id', ({ params, body }) => updateUser(db, params.id, body), {
-      beforeHandle: auth.guard(['owner']),
-      params: t.Object({ id: t.String({ format: 'uuid' }) }),
+    .patch('/:id', ({ params, body, actorId }) => updateUser(db, params.id, body, actorId), {
+      auth: OWNER,
+      params: t.Object({ id: Uuid('ID pengguna') }),
       body: 'UserUpdate',
-      parse: 'json',
       response: {
         200: 'User',
         401: 'ApiError',
@@ -77,6 +146,8 @@ export const usersModule = (db: Database, auth: AuthHelper) =>
       },
       detail: {
         operationId: 'updateUser',
-        summary: 'Ubah nama, role, password, atau status aktif',
+        summary: 'Ubah nama, role, status aktif, atau reset password akun',
+        description: `Menonaktifkan akun atau reset password langsung mencabut semua tokennya. ${rolesNote(OWNER)}`,
+        security: security(OWNER),
       },
     })
