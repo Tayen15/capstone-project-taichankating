@@ -33,6 +33,13 @@ export const IsoDateTime = t.String({
 
 export const NullableDateTime = t.Nullable(IsoDateTime)
 
+/** Optimistic concurrency: kirim `updatedAt` yang terakhir dilihat. Beda → 409 STALE_STATE. */
+export const ExpectedUpdatedAt = t.String({
+  format: 'date-time',
+  description:
+    'Opsional. Nilai `updatedAt` saat data dibuka. Kalau sudah diubah orang lain → 409 STALE_STATE (perubahan tidak saling menimpa).',
+})
+
 export const Rupiah = t.Integer({
   minimum: 0,
   description: 'Rupiah, tanpa desimal',

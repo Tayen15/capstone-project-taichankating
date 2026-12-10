@@ -216,6 +216,20 @@ async function findByRequestId(db: Database, key: string): Promise<OrderRow | un
 }
 
 /**
+ * Idempotency-Key hanya mengembalikan pesanan yang dibuat oleh pemanggil yang SAMA dengan kanal
+ * yang sama. Kunci yang dipakai ulang pihak lain ditolak, supaya pesanan orang lain tidak bocor.
+ */
+function assertSameCaller(existing: OrderRow, input: OrderCreateDto, actorId: string | null) {
+  if (existing.orderSource !== input.source || (existing.createdBy ?? null) !== (actorId ?? null)) {
+    throw new AppError(
+      409,
+      'IDEMPOTENCY_KEY_REUSED',
+      'Idempotency-Key sudah dipakai untuk permintaan lain. Buat kunci baru per pesanan.',
+    )
+  }
+}
+
+/**
  * Buat pesanan kasir / WhatsApp lewat `create_order` (harga, stok, nomor antrean dari DB).
  * `idempotencyKey` sama → pesanan yang sama dikembalikan (`created: false`), tidak dobel.
  */
@@ -235,7 +249,10 @@ export async function createStaffOrder(
   }
   if (opts.idempotencyKey) {
     const existing = await findByRequestId(db, opts.idempotencyKey)
-    if (existing) return { order: await getOrder(db, existing.orderId), created: false }
+    if (existing) {
+      assertSameCaller(existing, input, opts.actorId)
+      return { order: await getOrder(db, existing.orderId), created: false }
+    }
   }
   try {
     const orderId = await db.transaction(async (tx) => {
@@ -260,7 +277,10 @@ export async function createStaffOrder(
     const pg = fromPgError(err)
     if (opts.idempotencyKey && pg?.errorCode === 'DUPLICATE_REQUEST') {
       const existing = await findByRequestId(db, opts.idempotencyKey)
-      if (existing) return { order: await getOrder(db, existing.orderId), created: false }
+      if (existing) {
+        assertSameCaller(existing, input, opts.actorId)
+        return { order: await getOrder(db, existing.orderId), created: false }
+      }
     }
     throw err
   }

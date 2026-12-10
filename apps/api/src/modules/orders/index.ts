@@ -3,13 +3,14 @@ import type { AppContext } from '../../context.ts'
 import { rolesNote, security } from '../../lib/auth.ts'
 import { errorModel } from '../../lib/errors.ts'
 import { IdempotencyHeader, IsoDate, Uuid } from '../../lib/schema.ts'
-import { startGatewayPayment } from '../payments/service.ts'
+import { getPaymentRow, startGatewayPayment } from '../payments/service.ts'
 import * as fn from '../../db/sql.ts'
 import { CondimentToggle, OrderListQuery, orderModel, PaymentCreate, StageInput } from './model.ts'
 import {
   createStaffOrder,
   getOrder,
   listOrders,
+  toPaymentDto,
   queueBoard,
   queuePosition,
   setStage,
@@ -119,9 +120,8 @@ export const ordersModule = ({ db, auth, gateway, config }: AppContext) =>
         if (body.method === 'gateway') {
           return startGatewayPayment(db, gateway, params.id, { ttlMinutes: config.qrTtlMinutes })
         }
-        await fn.createPayment(db, { orderId: params.id, method: body.method })
-        const order = await getOrder(db, params.id)
-        return order.payments[0]!
+        const created = await fn.createPayment(db, { orderId: params.id, method: body.method })
+        return toPaymentDto(await getPaymentRow(db, created.paymentId))
       },
       {
         auth: STAFF,

@@ -141,6 +141,7 @@ Semua token lama otomatis tidak berlaku; login ulang setelah ini.
 | 204 | Response for status 204 |
 | 401 | ApiError |
 | 403 | ApiError |
+| 409 | ApiError |
 | 422 | ApiError |
 
 ## Pengguna
@@ -188,7 +189,7 @@ Semua token lama otomatis tidak berlaku; login ulang setelah ini.
 
 `PATCH /v1/users/{id}` — **Ubah nama, role, status aktif, atau reset password akun**
 
-Menonaktifkan akun atau reset password langsung mencabut semua tokennya. **Akses:** owner.
+Menonaktifkan akun atau reset password langsung mencabut semua tokennya. Owner aktif terakhir tidak bisa diturunkan/dinonaktifkan (409 LAST_OWNER), juga saat dua owner mengubah bersamaan. Kirim `expectedUpdatedAt` agar perubahan owner lain tidak tertimpa (409 STALE_STATE). **Akses:** owner.
 
 | Parameter | Lokasi | Tipe | Wajib | Keterangan |
 | --- | --- | --- | --- | --- |
@@ -202,6 +203,7 @@ Menonaktifkan akun atau reset password langsung mencabut semua tokennya. **Akses
 | `role` | `owner` \| `cashier` |  | owner (semua akses) atau cashier (kasir & dapur) |
 | `active` | boolean |  |  |
 | `password` | string |  | Minimal 8 karakter (maks 72, batas bcrypt) |
+| `expectedUpdatedAt` | string (date-time) |  | Opsional. Nilai `updatedAt` saat data dibuka. Kalau sudah diubah orang lain → 409 STALE_STATE (perubahan tidak saling menimpa). |
 
 **Respons**
 
@@ -261,7 +263,7 @@ Publik. Urut kategori lalu nama. Dipakai kasir, QR meja, dan bot.
 
 `PATCH /v1/menus/{id}` — **Ubah nama, kategori, harga, atau status jual menu**
 
-Harga baru hanya berlaku untuk pesanan baru (item lama menyimpan harga saat itu). **Akses:** owner.
+Harga baru hanya berlaku untuk pesanan baru (item lama menyimpan harga saat itu). Kirim `expectedUpdatedAt` agar perubahan owner lain tidak tertimpa (409 STALE_STATE). **Akses:** owner.
 
 | Parameter | Lokasi | Tipe | Wajib | Keterangan |
 | --- | --- | --- | --- | --- |
@@ -275,6 +277,7 @@ Harga baru hanya berlaku untuk pesanan baru (item lama menyimpan harga saat itu)
 | `categoryId` | string (uuid) |  |  |
 | `price` | string (integer) \| integer |  | Rupiah |
 | `active` | boolean |  | false = tidak dijual lagi (riwayat tetap aman) |
+| `expectedUpdatedAt` | string (date-time) |  | Opsional. Nilai `updatedAt` saat data dibuka. Kalau sudah diubah orang lain → 409 STALE_STATE (perubahan tidak saling menimpa). |
 
 **Respons**
 
@@ -870,6 +873,7 @@ Token & URL QR hanya ditampilkan untuk owner. **Akses:** owner, kasir.
 | --- | --- | --- | --- |
 | `seats` | string (integer) \| integer |  |  |
 | `active` | boolean |  | false = QR meja langsung ditolak |
+| `expectedUpdatedAt` | string (date-time) |  | Opsional. Nilai `updatedAt` saat data dibuka. Kalau sudah diubah orang lain → 409 STALE_STATE (perubahan tidak saling menimpa). |
 
 **Respons**
 
@@ -879,6 +883,7 @@ Token & URL QR hanya ditampilkan untuk owner. **Akses:** owner, kasir.
 | 401 | ApiError |
 | 403 | ApiError |
 | 404 | ApiError |
+| 409 | ApiError |
 | 422 | ApiError |
 
 ### rotateTableQr
@@ -926,7 +931,7 @@ Menu tanpa baris stok = tidak dibatasi. Stok berkurang otomatis saat pesanan dib
 
 `PUT /v1/stocks/{date}` — **Atur stok awal menu untuk satu tanggal**
 
-Kalau stok sudah ada, sisa disesuaikan dengan selisih stok awal (porsi terjual tetap). **Akses:** owner.
+Kalau stok sudah ada, sisa disesuaikan dengan selisih stok awal (porsi terjual tetap). Stok awal di bawah porsi terjual → 409 STOCK_BELOW_SOLD. **Akses:** owner.
 
 | Parameter | Lokasi | Tipe | Wajib | Keterangan |
 | --- | --- | --- | --- | --- |
@@ -947,6 +952,7 @@ Kalau stok sudah ada, sisa disesuaikan dengan selisih stok awal (porsi terjual t
 | 200 | StockList |
 | 401 | ApiError |
 | 403 | ApiError |
+| 409 | ApiError |
 | 422 | ApiError |
 
 ### removeStock
@@ -1086,6 +1092,7 @@ Format error seragam untuk semua endpoint
 | `active` | boolean | ya |  |
 | `deactivatedAt` | string,null (date-time) | ya | Waktu ISO 8601 (UTC) |
 | `createdAt` | string (date-time) | ya | Waktu ISO 8601 (UTC) |
+| `updatedAt` | string (date-time) | ya | Waktu ISO 8601 (UTC) |
 
 ### UserList
 
@@ -1099,6 +1106,7 @@ Format error seragam untuk semua endpoint
 | `data[].active` | boolean | ya |  |
 | `data[].deactivatedAt` | string,null (date-time) | ya | Waktu ISO 8601 (UTC) |
 | `data[].createdAt` | string (date-time) | ya | Waktu ISO 8601 (UTC) |
+| `data[].updatedAt` | string (date-time) | ya | Waktu ISO 8601 (UTC) |
 
 ### LoginInput
 
@@ -1121,6 +1129,7 @@ Format error seragam untuk semua endpoint
 | `user.active` | boolean | ya |  |
 | `user.deactivatedAt` | string,null (date-time) | ya | Waktu ISO 8601 (UTC) |
 | `user.createdAt` | string (date-time) | ya | Waktu ISO 8601 (UTC) |
+| `user.updatedAt` | string (date-time) | ya | Waktu ISO 8601 (UTC) |
 
 ### UserCreate
 
@@ -1139,6 +1148,7 @@ Format error seragam untuk semua endpoint
 | `role` | `owner` \| `cashier` |  | owner (semua akses) atau cashier (kasir & dapur) |
 | `active` | boolean |  |  |
 | `password` | string |  | Minimal 8 karakter (maks 72, batas bcrypt) |
+| `expectedUpdatedAt` | string (date-time) |  | Opsional. Nilai `updatedAt` saat data dibuka. Kalau sudah diubah orang lain → 409 STALE_STATE (perubahan tidak saling menimpa). |
 
 ### Menu
 
@@ -1466,6 +1476,7 @@ Selalu 200 kalau event diterima, supaya gateway tidak mengirim ulang tanpa henti
 | `active` | boolean | ya |  |
 | `qrToken` | string,null | ya | Hanya untuk owner |
 | `qrUrl` | string,null | ya | URL yang dicetak jadi QR. Hanya untuk owner |
+| `updatedAt` | string (date-time) | ya | Waktu ISO 8601 (UTC) |
 
 ### DiningTableList
 
@@ -1478,6 +1489,7 @@ Selalu 200 kalau event diterima, supaya gateway tidak mengirim ulang tanpa henti
 | `data[].active` | boolean | ya |  |
 | `data[].qrToken` | string,null | ya | Hanya untuk owner |
 | `data[].qrUrl` | string,null | ya | URL yang dicetak jadi QR. Hanya untuk owner |
+| `data[].updatedAt` | string (date-time) | ya | Waktu ISO 8601 (UTC) |
 
 ### StockList
 

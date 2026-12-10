@@ -1,6 +1,13 @@
 import { USER_ROLES } from '@taichan/shared'
 import { Elysia, t } from 'elysia'
-import { IsoDateTime, List, NullableDateTime, tEnum, Uuid } from '../../lib/schema.ts'
+import {
+  ExpectedUpdatedAt,
+  IsoDateTime,
+  List,
+  NullableDateTime,
+  tEnum,
+  Uuid,
+} from '../../lib/schema.ts'
 
 export const UserRole = tEnum(USER_ROLES, 'owner (semua akses) atau cashier (kasir & dapur)')
 
@@ -18,6 +25,7 @@ export const User = t.Object({
   active: t.Boolean(),
   deactivatedAt: NullableDateTime,
   createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
 })
 
 export const LoginInput = t.Object({
@@ -52,6 +60,7 @@ export const UserUpdate = t.Object({
   role: t.Optional(UserRole),
   active: t.Optional(t.Boolean()),
   password: t.Optional(Password),
+  expectedUpdatedAt: t.Optional(ExpectedUpdatedAt),
 })
 
 export const authModel = new Elysia({ name: 'model.auth' }).model({

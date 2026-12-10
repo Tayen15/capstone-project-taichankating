@@ -109,10 +109,14 @@ export async function createGuestOrder(
     notes: input.notes ?? null,
     maxPending: ctx.config.qrMaxPendingPerTable,
   })
-  let order = await getOrder(ctx.db, orderId)
-  if (!created && order.table && (await guestOwns(ctx, orderId, guestToken)) === false) {
-    throw new AppError(409, 'DUPLICATE_REQUEST', 'Idempotency-Key sudah dipakai perangkat lain')
+  if (!created && !(await guestOwns(ctx, orderId, guestToken))) {
+    throw new AppError(
+      409,
+      'IDEMPOTENCY_KEY_REUSED',
+      'Idempotency-Key sudah dipakai perangkat lain',
+    )
   }
+  let order = await getOrder(ctx.db, orderId)
   order = await ensurePayment(ctx, order)
   return { order: toGuestOrder(order), created }
 }

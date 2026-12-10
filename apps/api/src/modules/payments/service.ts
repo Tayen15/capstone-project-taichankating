@@ -14,8 +14,8 @@
  *     `apply_payment_event` (idempoten, cek nominal, aman dari urutan terbalik & balapan).
  *   - Ref harus pembayaran gateway yang memang kita buat; ref asing dicatat `unknown_payment`.
  */
-import { PAYMENT_ISSUE_LABEL, type PaymentIssueType } from '@taichan/shared'
-import { and, asc, eq, isNull, lt } from 'drizzle-orm'
+import { derivePaymentStatus, PAYMENT_ISSUE_LABEL, type PaymentIssueType } from '@taichan/shared'
+import { and, asc, desc, eq, gt, isNull, lt, or, sql } from 'drizzle-orm'
 import type { Database } from '../../db/client.ts'
 import { orders, payments, vPaymentIssues } from '../../db/schema.ts'
 import * as fn from '../../db/sql.ts'
@@ -27,34 +27,69 @@ import type { PaymentIssueDto } from './model.ts'
 
 export const WEBHOOK_MAX_BYTES = 64 * 1024
 
-async function getPaymentRow(db: Database, paymentId: string) {
+export async function getPaymentRow(db: Database, paymentId: string) {
   const [row] = await db.select().from(payments).where(eq(payments.paymentId, paymentId)).limit(1)
   if (!row) throw notFound('Pembayaran')
   return row
 }
 
-/** Buat pembayaran QRIS online untuk satu pesanan dan kembalikan QR/link-nya. */
+/**
+ * Buat (atau pakai ulang) pembayaran QRIS online untuk satu pesanan dan kembalikan QR/link-nya.
+ *
+ * Anti race condition: cek + buat pembayaran terjadi dalam SATU transaksi yang mengunci baris
+ * pesanan (`FOR UPDATE`, urutan kunci sama dengan fungsi SQL: orders → payments). Request
+ * bersamaan (tombol ditekan dua kali, retry jaringan, kasir + pembeli) mendapat pembayaran yang
+ * SAMA. Charge ke gateway aman diulang: Ngonlenin idempoten per `orderReference` + nominal.
+ */
 export async function startGatewayPayment(
   db: Database,
   gateway: PaymentGateway,
   orderId: string,
   opts: { ttlMinutes: number },
 ) {
-  const [order] = await db.select().from(orders).where(eq(orders.orderId, orderId)).limit(1)
-  if (!order) throw notFound('Pesanan')
   const expiresAt = new Date(Date.now() + opts.ttlMinutes * 60_000)
-  const created = await fn.createPayment(db, {
-    orderId,
-    method: 'gateway',
-    provider: gateway.provider,
-    expiresAt,
+  const { order, paymentId } = await db.transaction(async (tx) => {
+    const [locked] = await tx.select().from(orders).where(eq(orders.orderId, orderId)).for('update')
+    if (!locked) throw notFound('Pesanan')
+    // QRIS yang masih menunggu & berlaku minimal 1 menit lagi → pakai ulang, jangan buat baru.
+    const [pending] = await tx
+      .select({ paymentId: payments.paymentId })
+      .from(payments)
+      .where(
+        and(
+          eq(payments.orderId, orderId),
+          eq(payments.method, 'gateway'),
+          eq(payments.gatewayProvider, gateway.provider),
+          isNull(payments.paidAt),
+          isNull(payments.failedAt),
+          isNull(payments.expiredAt),
+          isNull(payments.cancelledAt),
+          or(isNull(payments.expiresAt), gt(payments.expiresAt, sql`now() + interval '1 minute'`)),
+        ),
+      )
+      .orderBy(desc(payments.createdAt))
+      .limit(1)
+    if (pending) return { order: locked, paymentId: pending.paymentId }
+    const created = await fn.createPayment(tx as unknown as Database, {
+      orderId,
+      method: 'gateway',
+      provider: gateway.provider,
+      expiresAt,
+    })
+    return { order: locked, paymentId: created.paymentId }
   })
-  const ref = created.gatewayRef ?? created.paymentId
+
+  const row = await getPaymentRow(db, paymentId)
+  // Sudah punya QR (dibuat request lain) → langsung kembalikan, tanpa memanggil gateway lagi.
+  if (row.qrContent || row.paymentUrl || derivePaymentStatus(row) !== 'pending') {
+    return toPaymentDto(row)
+  }
+  const ref = row.gatewayRef ?? row.paymentId
   let charge: GatewayPayment
   try {
     charge = await gateway.createCharge({
       ref,
-      amount: created.amount,
+      amount: row.amount,
       customerName: order.customerName,
       customerPhone: order.customerWa,
     })
@@ -70,17 +105,17 @@ export async function startGatewayPayment(
     throw err
   }
   await fn.attachGatewayCheckout(db, {
-    paymentId: created.paymentId,
+    paymentId,
     txnId: charge.id,
     paymentUrl: charge.paymentUrl,
     qrContent: charge.qrCode,
-    expiresAt: charge.expiresAt ?? expiresAt,
+    expiresAt: charge.expiresAt ?? row.expiresAt ?? expiresAt,
   })
   // Gateway bisa langsung melaporkan lunas (mis. retry dengan ref yang sama).
   if (gateway.mapStatus(charge.status) !== 'pending') {
     await applyRemoteStatus(db, gateway, charge, 'status_check')
   }
-  return toPaymentDto(await getPaymentRow(db, created.paymentId))
+  return toPaymentDto(await getPaymentRow(db, paymentId))
 }
 
 /** Terapkan status dari API gateway (sumber kebenaran) ke database. */

@@ -4,7 +4,7 @@ import type { AppContext } from '../../context.ts'
 import type { Database } from '../../db/client.ts'
 import { dailyStocks, menuCategories, menus } from '../../db/schema.ts'
 import { rolesNote, security } from '../../lib/auth.ts'
-import { errorModel, notFound } from '../../lib/errors.ts'
+import { AppError, errorModel, notFound } from '../../lib/errors.ts'
 import { IsoDate, Uuid } from '../../lib/schema.ts'
 
 const STAFF = ['owner', 'cashier'] as const
@@ -69,9 +69,17 @@ export const stocksModule = ({ db, auth }: AppContext) =>
     .put(
       '/:date',
       async ({ params, body }) => {
+        const ids = body.items.map((i) => i.menuId)
+        if (new Set(ids).size !== ids.length) {
+          throw new AppError(422, 'VALIDATION_ERROR', 'Menu yang sama tidak boleh muncul dua kali')
+        }
+        // Urut menu_id = urutan kunci yang sama dengan create_order → tidak saling deadlock.
+        const items = [...body.items].sort((a, b) => a.menuId.localeCompare(b.menuId))
         await db.transaction(async (tx) => {
-          for (const item of body.items) {
-            await tx
+          for (const item of items) {
+            // Upsert atomik (baris dikunci oleh ON CONFLICT). Porsi terjual (awal − sisa) dihitung
+            // dari baris terkunci, jadi pesanan yang masuk bersamaan tidak hilang hitungannya.
+            const [row] = await tx
               .insert(dailyStocks)
               .values({
                 menuId: item.menuId,
@@ -81,12 +89,33 @@ export const stocksModule = ({ db, auth }: AppContext) =>
               })
               .onConflictDoUpdate({
                 target: [dailyStocks.menuId, dailyStocks.stockDate],
-                // Stok awal diubah di tengah hari: sisa ikut bergeser sebesar selisihnya.
                 set: {
-                  remainingStock: sql`greatest(0, ${dailyStocks.remainingStock} + (excluded.initial_stock - ${dailyStocks.initialStock}))`,
+                  remainingStock: sql`${dailyStocks.remainingStock} + (excluded.initial_stock - ${dailyStocks.initialStock})`,
                   initialStock: sql`excluded.initial_stock`,
                 },
+                // Stok awal tidak boleh di bawah porsi yang sudah terjual.
+                setWhere: sql`excluded.initial_stock >= ${dailyStocks.initialStock} - ${dailyStocks.remainingStock}`,
               })
+              .returning({ id: dailyStocks.stockId })
+            if (!row) {
+              const [cur] = await tx
+                .select({
+                  i: dailyStocks.initialStock,
+                  r: dailyStocks.remainingStock,
+                  name: menus.name,
+                })
+                .from(dailyStocks)
+                .innerJoin(menus, eq(menus.menuId, dailyStocks.menuId))
+                .where(
+                  and(eq(dailyStocks.menuId, item.menuId), eq(dailyStocks.stockDate, params.date)),
+                )
+              throw new AppError(
+                409,
+                'STOCK_BELOW_SOLD',
+                `Stok awal ${cur?.name ?? 'menu'} minimal ${(cur?.i ?? 0) - (cur?.r ?? 0)} (sudah terjual)`,
+                { menuId: item.menuId, sold: (cur?.i ?? 0) - (cur?.r ?? 0) },
+              )
+            }
           }
         })
         return stockList(db, params.date)
@@ -103,11 +132,17 @@ export const stocksModule = ({ db, auth }: AppContext) =>
             },
           ),
         }),
-        response: { 200: 'StockList', 401: 'ApiError', 403: 'ApiError', 422: 'ApiError' },
+        response: {
+          200: 'StockList',
+          401: 'ApiError',
+          403: 'ApiError',
+          409: 'ApiError',
+          422: 'ApiError',
+        },
         detail: {
           operationId: 'setStocks',
           summary: 'Atur stok awal menu untuk satu tanggal',
-          description: `Kalau stok sudah ada, sisa disesuaikan dengan selisih stok awal (porsi terjual tetap). ${rolesNote(OWNER)}`,
+          description: `Kalau stok sudah ada, sisa disesuaikan dengan selisih stok awal (porsi terjual tetap). Stok awal di bawah porsi terjual → 409 STOCK_BELOW_SOLD. ${rolesNote(OWNER)}`,
           security: security(OWNER),
         },
       },

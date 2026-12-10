@@ -82,7 +82,13 @@ export const authModule = ({ db, auth, config }: AppContext) => {
       {
         auth: STAFF,
         body: ChangePasswordInput,
-        response: { 204: t.Void(), 401: 'ApiError', 403: 'ApiError', 422: 'ApiError' },
+        response: {
+          204: t.Void(),
+          401: 'ApiError',
+          403: 'ApiError',
+          409: 'ApiError',
+          422: 'ApiError',
+        },
         detail: {
           operationId: 'changePassword',
           summary: 'Ganti password sendiri',
@@ -147,7 +153,7 @@ export const usersModule = ({ db, auth }: AppContext) =>
       detail: {
         operationId: 'updateUser',
         summary: 'Ubah nama, role, status aktif, atau reset password akun',
-        description: `Menonaktifkan akun atau reset password langsung mencabut semua tokennya. ${rolesNote(OWNER)}`,
+        description: `Menonaktifkan akun atau reset password langsung mencabut semua tokennya. Owner aktif terakhir tidak bisa diturunkan/dinonaktifkan (409 LAST_OWNER), juga saat dua owner mengubah bersamaan. Kirim \`expectedUpdatedAt\` agar perubahan owner lain tidak tertimpa (409 STALE_STATE). ${rolesNote(OWNER)}`,
         security: security(OWNER),
       },
     })

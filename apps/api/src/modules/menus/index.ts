@@ -1,11 +1,18 @@
-import { and, asc, eq, isNull, type SQL } from 'drizzle-orm'
+import { asc, eq, isNull, type SQL, sql } from 'drizzle-orm'
 import { Elysia, t } from 'elysia'
 import type { AppContext } from '../../context.ts'
 import type { Database } from '../../db/client.ts'
 import { condiments, menuCategories, menus } from '../../db/schema.ts'
 import { rolesNote, security } from '../../lib/auth.ts'
-import { errorModel, notFound } from '../../lib/errors.ts'
-import { IsoDateTime, List, NullableDateTime, Rupiah, Uuid } from '../../lib/schema.ts'
+import { assertNotStale, errorModel, notFound } from '../../lib/errors.ts'
+import {
+  ExpectedUpdatedAt,
+  IsoDateTime,
+  List,
+  NullableDateTime,
+  Rupiah,
+  Uuid,
+} from '../../lib/schema.ts'
 
 const OWNER = ['owner'] as const
 
@@ -130,18 +137,32 @@ export const menusModule = ({ db, auth }: AppContext) =>
     .patch(
       '/menus/:id',
       async ({ params, body }) => {
-        await getMenu(db, params.id)
-        await db
-          .update(menus)
-          .set({
-            ...(body.name ? { name: body.name.trim() } : {}),
-            ...(body.categoryId ? { categoryId: body.categoryId } : {}),
-            ...(body.price ? { price: body.price } : {}),
-            ...(body.active === undefined
-              ? {}
-              : { deactivatedAt: body.active ? null : new Date() }),
-          })
-          .where(eq(menus.menuId, params.id))
+        await db.transaction(async (tx) => {
+          // Kunci baris menu: dua owner yang mengubah bersamaan jadi bergiliran, dan
+          // `expectedUpdatedAt` memastikan perubahan yang tidak dilihat tidak tertimpa.
+          const [current] = await tx
+            .select({ updatedAt: menus.updatedAt })
+            .from(menus)
+            .where(eq(menus.menuId, params.id))
+            .for('update')
+          if (!current) throw notFound('Menu')
+          assertNotStale(current.updatedAt, body.expectedUpdatedAt)
+          await tx
+            .update(menus)
+            .set({
+              ...(body.name ? { name: body.name.trim() } : {}),
+              ...(body.categoryId ? { categoryId: body.categoryId } : {}),
+              ...(body.price ? { price: body.price } : {}),
+              ...(body.active === undefined
+                ? {}
+                : {
+                    deactivatedAt: body.active
+                      ? null
+                      : sql`coalesce(${menus.deactivatedAt}, now())`,
+                  }),
+            })
+            .where(eq(menus.menuId, params.id))
+        })
         return getMenu(db, params.id)
       },
       {
@@ -154,6 +175,7 @@ export const menusModule = ({ db, auth }: AppContext) =>
           active: t.Optional(
             t.Boolean({ description: 'false = tidak dijual lagi (riwayat tetap aman)' }),
           ),
+          expectedUpdatedAt: t.Optional(ExpectedUpdatedAt),
         }),
         response: {
           200: 'Menu',
@@ -166,7 +188,7 @@ export const menusModule = ({ db, auth }: AppContext) =>
         detail: {
           operationId: 'updateMenu',
           summary: 'Ubah nama, kategori, harga, atau status jual menu',
-          description: `Harga baru hanya berlaku untuk pesanan baru (item lama menyimpan harga saat itu). ${rolesNote(OWNER)}`,
+          description: `Harga baru hanya berlaku untuk pesanan baru (item lama menyimpan harga saat itu). Kirim \`expectedUpdatedAt\` agar perubahan owner lain tidak tertimpa (409 STALE_STATE). ${rolesNote(OWNER)}`,
           security: security(OWNER),
         },
       },
@@ -279,9 +301,13 @@ export const menusModule = ({ db, auth }: AppContext) =>
             ...(body.name ? { name: body.name.trim() } : {}),
             ...(body.active === undefined
               ? {}
-              : { deactivatedAt: body.active ? null : new Date() }),
+              : {
+                  deactivatedAt: body.active
+                    ? null
+                    : sql`coalesce(${condiments.deactivatedAt}, now())`,
+                }),
           })
-          .where(and(eq(condiments.condimentId, params.id)))
+          .where(eq(condiments.condimentId, params.id))
           .returning()
         if (!row) throw notFound('Pelengkap')
         return toCondiment(row)

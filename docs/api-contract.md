@@ -28,7 +28,8 @@ Semua endpoint bisnis di bawah `/v1`. Perubahan yang merusak klien (hapus field,
 - Satu objek → dikembalikan langsung. Daftar → `{ "data": [...] }`. Daftar berhalaman (`GET /v1/orders`) → `{ "data": [...], "meta": { page, limit, total, totalPages } }`.
 - Setiap respons membawa header `x-request-id` (boleh dikirim klien untuk penelusuran).
 - Klien **tidak pernah** mengirim harga, total, atau nomor antrean; semuanya dihitung database.
-- POST yang tidak boleh dobel menerima header `Idempotency-Key: <uuid>` (`POST /v1/orders`, wajib di `POST /v1/qr/{token}/orders`). Kirim ulang dengan kunci sama → hasil yang sama (200), bukan data baru (201).
+- POST yang tidak boleh dobel menerima header `Idempotency-Key: <uuid>` (`POST /v1/orders`, wajib di `POST /v1/qr/{token}/orders`). Kirim ulang dengan kunci sama → hasil yang sama (200), bukan data baru (201) Kunci yang dipakai ulang oleh pemanggil lain (akun/kanal/perangkat berbeda) → 409 `IDEMPOTENCY_KEY_REUSED`; buat UUID baru per pesanan.
+- **Perubahan bersamaan.** `PATCH /v1/menus/{id}`, `PATCH /v1/tables/{id}`, dan `PATCH /v1/users/{id}` menerima `expectedUpdatedAt` (nilai `updatedAt` saat data dibuka). Kalau sudah diubah orang lain → 409 `STALE_STATE` dengan `details.currentUpdatedAt`; muat ulang lalu ulangi. Tanpa field ini, perubahan terakhir yang menang (perilaku lama). Untuk tahap pesanan pakai `expectedStatus`.
 
 ### Autentikasi & role
 
@@ -65,7 +66,8 @@ Klien bercabang dengan `code` dan menampilkan `message` (Bahasa Indonesia). `det
 | 403  | `FORBIDDEN`                                                                                                                         | Role tidak punya akses (bot hanya `source=whatsapp`)                                                                                    |
 | 404  | `NOT_FOUND`, `TABLE_NOT_FOUND`                                                                                                      | Data/route tidak ada; QR meja tidak valid/nonaktif                                                                                      |
 | 409  | `RULE_VIOLATION`                                                                                                                    | Aturan tahapan/stok dari database (pesan menjelaskan, mis. "Pesanan belum lunas, tidak bisa diselesaikan", "Stok Nasi tidak mencukupi") |
-| 409  | `STALE_STATE`                                                                                                                       | `expectedStatus` tidak cocok: pesanan sudah diubah karyawan lain                                                                        |
+| 409  | `STALE_STATE`                                                                                                                       | `expectedStatus`/`expectedUpdatedAt` tidak cocok: data sudah diubah orang lain                                                          |
+| 409  | `IDEMPOTENCY_KEY_REUSED`, `STOCK_BELOW_SOLD`, `LAST_OWNER`                                                                          | Kunci idempoten milik pemanggil lain; stok awal di bawah porsi terjual; owner aktif terakhir tidak boleh diturunkan/dinonaktifkan       |
 | 409  | `CONFLICT`, `ALREADY_PAID`, `USERNAME_TAKEN`, `MENU_EXISTS`, `TABLE_EXISTS`, `NOT_TAKEAWAY`, `SELF_LOCKOUT`, `NOT_AWAITING_PAYMENT` | Bentrok data                                                                                                                            |
 | 413  | `PAYLOAD_TOO_LARGE`                                                                                                                 | Webhook > 64 KB                                                                                                                         |
 | 422  | `VALIDATION`                                                                                                                        | Body/query/param tidak sesuai skema. `details = [{ path, message }]`                                                                    |
@@ -120,7 +122,7 @@ Pesanan `takeaway`/`gojek_pickup` otomatis mendapat checklist pelengkap aktif (`
 | `cash`, `qris_manual`             | `POST /v1/orders/{id}/payments { method }` atau `payment` saat membuat pesanan | Langsung (dikonfirmasi kasir) |
 | `gateway` (QRIS online Ngonlenin) | `POST /v1/orders/{id}/payments { method: "gateway" }` atau otomatis di QR meja | Setelah dikonfirmasi gateway  |
 
-Nominal selalu = total pesanan. Maksimal satu pembayaran lunas per pesanan; pembayaran ganda/terlambat untuk pesanan yang batal atau sudah lunas ditandai `refund_required` dan muncul di `GET /v1/payments/issues` (owner menandai selesai lewat `POST /v1/payments/{id}/refund`).
+Nominal selalu = total pesanan. `POST …/payments { method: "gateway" }` yang dikirim berkali-kali (klik dobel, retry, kasir + pembeli) mengembalikan **QRIS yang sama** selama masih menunggu dan berlaku > 1 menit; QRIS baru hanya dibuat kalau yang lama kedaluwarsa/gagal. Pembayaran tunai/QRIS manual dobel → yang pertama lunas, sisanya 409 `ALREADY_PAID`. Maksimal satu pembayaran lunas per pesanan; pembayaran ganda/terlambat untuk pesanan yang batal atau sudah lunas ditandai `refund_required` dan muncul di `GET /v1/payments/issues` (owner menandai selesai lewat `POST /v1/payments/{id}/refund`).
 
 ## QR meja (pesan mandiri, tanpa login)
 

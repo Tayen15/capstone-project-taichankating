@@ -20,6 +20,25 @@ export class AppError extends Error {
 
 export const notFound = (what: string) => new AppError(404, 'NOT_FOUND', `${what} tidak ditemukan`)
 
+/**
+ * Optimistic concurrency: kalau klien mengirim `expectedUpdatedAt` (nilai `updatedAt` yang dia
+ * lihat) dan data sudah diubah orang lain sejak itu → 409 STALE_STATE. Dibandingkan per milidetik
+ * (presisi ISO string di JSON). Pakai di dalam transaksi setelah baris dikunci `FOR UPDATE`.
+ */
+export function assertNotStale(updatedAt: Date, expected: string | undefined) {
+  if (expected === undefined) return
+  if (updatedAt.getTime() !== Date.parse(expected)) {
+    throw new AppError(
+      409,
+      'STALE_STATE',
+      'Data sudah diubah pengguna lain, muat ulang lalu coba lagi',
+      {
+        currentUpdatedAt: updatedAt.toISOString(),
+      },
+    )
+  }
+}
+
 // ------------------------------------------------------------------ error Postgres
 
 /** Pesan ramah untuk pelanggaran constraint (nama dari skema SQL). */

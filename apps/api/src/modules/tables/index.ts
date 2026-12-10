@@ -1,11 +1,11 @@
-import { asc, eq } from 'drizzle-orm'
+import { asc, eq, sql } from 'drizzle-orm'
 import { Elysia, t } from 'elysia'
 import type { AppContext } from '../../context.ts'
 import { diningTables } from '../../db/schema.ts'
 import * as fn from '../../db/sql.ts'
 import { rolesNote, security } from '../../lib/auth.ts'
-import { errorModel, notFound } from '../../lib/errors.ts'
-import { List, Uuid } from '../../lib/schema.ts'
+import { assertNotStale, errorModel, notFound } from '../../lib/errors.ts'
+import { ExpectedUpdatedAt, IsoDateTime, List, Uuid } from '../../lib/schema.ts'
 
 const STAFF = ['owner', 'cashier'] as const
 const OWNER = ['owner'] as const
@@ -17,6 +17,7 @@ const Table = t.Object({
   active: t.Boolean(),
   qrToken: t.Nullable(t.String({ description: 'Hanya untuk owner' })),
   qrUrl: t.Nullable(t.String({ description: 'URL yang dicetak jadi QR. Hanya untuk owner' })),
+  updatedAt: IsoDateTime,
 })
 
 const tableModel = new Elysia({ name: 'model.table' }).model({
@@ -32,6 +33,7 @@ export const tablesModule = ({ db, auth, config }: AppContext) => {
     active: row.deactivatedAt === null,
     qrToken: owner ? row.qrToken : null,
     qrUrl: owner ? `${config.publicWebUrl}/meja/${row.qrToken}` : null,
+    updatedAt: row.updatedAt.toISOString(),
   })
   const isOwner = (p: { kind: string; user?: { role: string } }) =>
     p.kind === 'dev' || (p.kind === 'user' && p.user?.role === 'owner')
@@ -97,18 +99,31 @@ export const tablesModule = ({ db, auth, config }: AppContext) => {
     .patch(
       '/:id',
       async ({ params, body }) => {
-        const current = await getRow(params.id)
-        const [row] = await db
-          .update(diningTables)
-          .set({
-            ...(body.seats ? { seats: body.seats } : {}),
-            ...(body.active === undefined
-              ? {}
-              : { deactivatedAt: body.active ? null : (current.deactivatedAt ?? new Date()) }),
-          })
-          .where(eq(diningTables.tableId, params.id))
-          .returning()
-        return toDto(row!, true)
+        const row = await db.transaction(async (tx) => {
+          const [current] = await tx
+            .select({ updatedAt: diningTables.updatedAt })
+            .from(diningTables)
+            .where(eq(diningTables.tableId, params.id))
+            .for('update')
+          if (!current) throw notFound('Meja')
+          assertNotStale(current.updatedAt, body.expectedUpdatedAt)
+          const [updated] = await tx
+            .update(diningTables)
+            .set({
+              ...(body.seats ? { seats: body.seats } : {}),
+              ...(body.active === undefined
+                ? {}
+                : {
+                    deactivatedAt: body.active
+                      ? null
+                      : sql`coalesce(${diningTables.deactivatedAt}, now())`,
+                  }),
+            })
+            .where(eq(diningTables.tableId, params.id))
+            .returning()
+          return updated!
+        })
+        return toDto(row, true)
       },
       {
         auth: OWNER,
@@ -116,12 +131,14 @@ export const tablesModule = ({ db, auth, config }: AppContext) => {
         body: t.Object({
           seats: t.Optional(t.Integer({ minimum: 1, maximum: 50 })),
           active: t.Optional(t.Boolean({ description: 'false = QR meja langsung ditolak' })),
+          expectedUpdatedAt: t.Optional(ExpectedUpdatedAt),
         }),
         response: {
           200: 'DiningTable',
           401: 'ApiError',
           403: 'ApiError',
           404: 'ApiError',
+          409: 'ApiError',
           422: 'ApiError',
         },
         detail: {

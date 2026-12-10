@@ -11,8 +11,17 @@ concurrency:
 
 jobs:
   js:
-    name: Bun (api, web, shared)
+    name: Bun (api, shared)
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -23,6 +32,11 @@ jobs:
       - run: bun run lint
       - run: bun run typecheck
       - run: bun run test
+      - name: Race condition (request paralel di Postgres asli)
+        working-directory: apps/api
+        env:
+          CONCURRENCY_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+        run: bun test test/concurrency.pg.test.ts --timeout 30000
       - name: Docs API sinkron dengan kode
         run: |
           bun run openapi:export
