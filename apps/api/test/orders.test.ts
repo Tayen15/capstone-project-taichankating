@@ -19,7 +19,7 @@ async function call<T = any>(method: string, path: string, body?: unknown) {
 }
 
 describe('menus', () => {
-  test('lists active menus from ds/data/menus.csv', async () => {
+  test('lists active menus from seed/menus.csv', async () => {
     const { status, body } = await call('GET', '/v1/menus')
     expect(status).toBe(200)
     expect(body).toHaveLength(13)

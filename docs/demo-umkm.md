@@ -68,5 +68,5 @@ Jawaban pertanyaan owner:
 ## Setelah demo
 
 - [ ] Salin feedback ke issue GitHub, satu issue per masalah, label sesuai scope (`web`, `api`, `ds`, `ai`).
-- [ ] Ubah asumsi di `ds/generate_data.py` kalau owner memberi angka nyata (jam ramai, jumlah pesanan, menu terlaris, porsi WhatsApp), lalu jalankan ulang skrip dan notebook.
+- [ ] Kalau owner memberi angka nyata (jam ramai, jumlah pesanan, menu terlaris, porsi WhatsApp), bandingkan dengan notebook `ds/` dan endpoint `ds/api`.
 - [ ] Tulis ringkasan demo untuk laporan akhir.

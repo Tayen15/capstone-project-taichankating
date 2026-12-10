@@ -1,10 +1,10 @@
 /**
- * Isi database dari data sintetis DS (ds/data/*.csv).
+ * Isi database dari data sintetis (apps/api/seed/*.csv, dulu ds/data).
  *
  *   bun run db:seed              -> menu + seluruh riwayat pesanan sintetis
  *   bun run db:seed --menus-only -> hanya menu (untuk produksi / demo bersih)
  *
- * Pembersihan sama dengan notebook DS: buang pesanan dobel, samakan penulisan kanal,
+ * Pembersihan data sintetis: buang pesanan dobel, samakan penulisan kanal,
  * nama kosong jadi null. Idempotent: data dengan kode yang sama dilewati.
  */
 import type {
@@ -17,10 +17,10 @@ import type {
 import { createDb, type Database } from './client.ts'
 import { menus, orderItems, orders, payments } from './schema.ts'
 
-const DS_DATA = new URL('../../../../ds/data/', import.meta.url)
+const SEED_DATA = new URL('../../seed/', import.meta.url)
 
 async function readCsv(name: string): Promise<Record<string, string>[]> {
-  const text = await Bun.file(new URL(name, DS_DATA)).text()
+  const text = await Bun.file(new URL(name, SEED_DATA)).text()
   const [header, ...lines] = text.trim().split(/\r?\n/)
   const keys = header!.split(',')
   return lines.map((line) => {

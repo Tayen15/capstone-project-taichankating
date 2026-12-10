@@ -1,118 +1,116 @@
 # Data Science (`ds/`)
 
-Analisis penjualan Taichan Kating untuk capstone A26-CS110: data pesanan, pertanyaan bisnis, notebook analisis, dan file rekap untuk halaman rekap (T36) dan dasbor (T37).
+Analisis penjualan Taichan Kating untuk capstone A26-CS110. Semua analisis membaca **database Postgres** aplikasi (`taichan_kating`), tidak lagi dari CSV.
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/Tayen15/capstone-project-taichankating/blob/main/ds/analisis_penjualan_taichan_kating.ipynb)
+Isinya dua bagian:
+- **Notebook** analisis untuk menjawab pertanyaan bisnis.
+- **Layanan analytics** (`ds/api`) yang menyajikan hasil analisis yang sama sebagai API untuk dasbor penjual.
 
 ## Isi folder
 
 ```text
 ds/
-├── analisis_penjualan_taichan_kating.ipynb  # notebook utama
-├── generate_data.py                         # membuat data pesanan sintetis
-├── requirements.txt
-├── data/
-│   ├── DATA_DICTIONARY.md
-│   ├── menus.csv
-│   ├── orders.csv
-│   ├── order_details.csv
-│   └── payments.csv
-└── output/                                  # dipakai tim Full-Stack
-    ├── rekap_harian.csv
-    ├── penjualan_per_menu.csv
-    └── pesanan_per_jam.csv
+├── analisis_penjualan_taichan_kating.ipynb  # notebook utama (baca Postgres)
+├── requirements.txt                         # dependensi notebook
+├── api/                                     # layanan analytics (FastAPI, read-only)
+│   └── README.md                            # docs API lengkap
+└── .env.example                             # koneksi database (salin ke ds/.env)
 ```
 
-## Menjalankan
+Tidak ada lagi CSV di `ds/`. Semua data dibaca langsung dari database.
 
-**Colab:** klik badge di atas, lalu *Runtime → Run all*. Data diunduh otomatis dari folder `ds/data` di branch `main`.
+## Sumber data
 
-**Lokal:**
+| Data | Sumber |
+| --- | --- |
+| Skema database (13 tabel, 5 view, trigger) dan data dummy | `taichan_kating_full.sql` dari tim back-end. Isinya 2.600 pesanan, 1 Sep – 23 Nov 2026 |
+| Menu dan harga (14 menu, 4 kategori) | Instagram [@taichankating](https://www.instagram.com/taichankating/), sudah ada di file SQL |
+| Kanal penjualan (kasir, WhatsApp, QR meja) | Wawancara PIC UMKM dan rancangan aplikasi |
+
+Pola transaksi (volume, jam ramai, kanal, waktu tunggu) masih **data dummy**. Notebook dan API ditulis supaya tetap jalan tanpa perubahan begitu data transaksi nyata masuk ke database yang sama.
+
+Tabel yang dipakai analisis:
+
+| Tabel / view | Kolom penting |
+| --- | --- |
+| `orders` | `business_date`, `created_at`, `order_source` (`cashier`/`whatsapp`/`qr_table`), `order_type` (`dine_in`/`takeaway`/`gojek_pickup`), `total_amount`, tahapan `queued_at` → `processing_at` → `ready_at` → `completed_at`, `cancelled_at`, `cancel_reason` |
+| `payments` | `method` (`cash`/`qris_manual`/`gateway`), `amount`, `paid_at`, `expired_at`, `refund_required_at` |
+| `order_items` | `menu_id`, `quantity`, `unit_price`, `subtotal` |
+| `menus`, `menu_categories` | nama, harga, kategori (Taichan, Minuman, Karbo, Tambahan) |
+| `dining_tables` | kode meja QR |
+| `v_daily_sales`, `v_menu_sales_daily` | Rekap resmi; dipakai untuk validasi angka |
+
+Status pesanan tidak disimpan sebagai kolom, melainkan diturunkan dari kolom `*_at` yang terisi.
+
+## Definisi angka
+
+Notebook, layanan analytics, dan view SQL memakai definisi yang sama:
+
+- **Transaksi** = pesanan yang tidak dibatalkan (`cancelled_at` kosong) **dan** punya pembayaran lunas sah (`paid_at` terisi, `refund_required_at` kosong).
+- **Omzet** = jumlah `payments.amount` dari transaksi. **Rata-rata transaksi** = omzet ÷ transaksi.
+- **Tanggal** = `business_date` (WIB); **jam** = jam WIB dari `created_at`.
+
+Bagian 9 notebook dan test integrasi `ds/api` memastikan angkanya sama persis dengan `v_daily_sales` dan `v_menu_sales_daily`.
+
+## Menyiapkan database
+
+Koneksi disimpan di **`ds/.env`** dan dipakai bersama oleh notebook dan `ds/api`:
+
+```bash
+cp ds/.env.example ds/.env   # isi DATABASE_URL
+```
+
+Database harus berisi `taichan_kating_full.sql` (skema + data dummy). Untuk database lokal:
+
+```bash
+createdb taichan_kating
+psql -d taichan_kating -v ON_ERROR_STOP=1 -f taichan_kating_full.sql
+```
+
+File SQL itu harus dijalankan di database **kosong**. Skemanya berbeda dengan skema Drizzle `apps/api`, jadi jangan dimuat ke database yang sudah berisi tabel `apps/api`.
+
+## Menjalankan notebook
 
 ```bash
 cd ds
 pip install -r requirements.txt
-python generate_data.py  # opsional, CSV sudah ada di data/
-jupyter notebook analisis_penjualan_taichan_kating.ipynb
+jupyter notebook analisis_penjualan_taichan_kating.ipynb   # koneksi dari ds/.env
 ```
 
-## Akses data untuk tim lain
-
-Repo ini public, jadi semua CSV bisa langsung dibaca lewat URL di bawah tanpa clone dan tanpa login. URL mengarah ke branch `main`. Untuk angka yang selalu terbaru dari aplikasi, pakai endpoint laporan API (`GET /v1/reports/daily`, `GET /v1/reports/summary`, lihat `docs/api-contract.md`).
-
-| File | Isi | URL |
-|---|---|---|
-| `menus.csv` | 13 menu dan harga asli | https://raw.githubusercontent.com/Tayen15/capstone-project-taichankating/main/ds/data/menus.csv |
-| `orders.csv` | Pesanan sintetis, 5 Okt–30 Nov 2026 | https://raw.githubusercontent.com/Tayen15/capstone-project-taichankating/main/ds/data/orders.csv |
-| `order_details.csv` | Item per pesanan | https://raw.githubusercontent.com/Tayen15/capstone-project-taichankating/main/ds/data/order_details.csv |
-| `payments.csv` | Pembayaran | https://raw.githubusercontent.com/Tayen15/capstone-project-taichankating/main/ds/data/payments.csv |
-| `rekap_harian.csv` | Pesanan, penjualan, rata-rata transaksi per hari | https://raw.githubusercontent.com/Tayen15/capstone-project-taichankating/main/ds/output/rekap_harian.csv |
-| `penjualan_per_menu.csv` | Porsi dan penjualan per menu | https://raw.githubusercontent.com/Tayen15/capstone-project-taichankating/main/ds/output/penjualan_per_menu.csv |
-| `pesanan_per_jam.csv` | Rata-rata pesanan per jam | https://raw.githubusercontent.com/Tayen15/capstone-project-taichankating/main/ds/output/pesanan_per_jam.csv |
-
-Catatan: `orders.csv` sengaja masih berisi simulasi masalah data (pesanan dobel, nama kosong, penulisan kanal tidak seragam) untuk latihan cleaning di notebook. Untuk seed database atau uji aplikasi, bersihkan dulu seperti di bagian Cleaning notebook, atau pakai file di `output/`.
-
-**Python (AI / DS):**
-
-```python
-import pandas as pd
-BASE = "https://raw.githubusercontent.com/Tayen15/capstone-project-taichankating/main/ds"
-menus = pd.read_csv(f"{BASE}/data/menus.csv")
-rekap = pd.read_csv(f"{BASE}/output/rekap_harian.csv")
-```
-
-**JavaScript (FE / BE):**
-
-```js
-const BASE = "https://raw.githubusercontent.com/Tayen15/capstone-project-taichankating/main/ds";
-const csv = await fetch(`${BASE}/output/rekap_harian.csv`).then((r) => r.text());
-```
-
-## Pertanyaan bisnis
-
-1. Jam dan hari apa pesanan paling ramai?
-2. Menu apa yang paling laku, dan seberapa sering pembeli menambah minuman atau pelengkap?
-3. Berapa rata-rata nilai transaksi, dan apakah berbeda antar kanal?
-4. Seberapa besar porsi pesanan lewat WhatsApp dibanding di tempat, dan bagaimana trennya?
-
-Notebook berisi: masalah dan peran data → gathering → assessing → cleaning → EDA → jawaban tiap pertanyaan → validasi angka → cek terhadap asumsi generator → ekspor untuk tim Full-Stack → kesimpulan dan rekomendasi.
-
-## Sumber data
-
-Taichan Kating belum punya catatan transaksi digital, jadi data pesanan dibuat sintetis oleh `generate_data.py` (seed 2026, tanpa data pihak lain). Bagian yang berasal dari sumber nyata ada di tabel ini; sisanya asumsi tim yang ditulis di bagian `ASUMSI` skrip itu. Rincian per kolom ada di `data/DATA_DICTIONARY.md`.
-
-| Data | Sumber | Dipakai untuk |
-|---|---|---|
-| Daftar menu dan harga (13 item) | Post "Menu Lengkap" Instagram [@taichankating](https://www.instagram.com/taichankating/), 3 Okt 2026 (dicek 1 Des 2026) | `menus.csv`, harga di `order_details.csv` |
-| Jam buka 18.00–23.59, setiap hari | Caption post yang sama. Bio Instagram menulis 18.00–00.00; dipakai yang 23.59. | Rentang `order_date` |
-| Tanggal mulai 5 Okt 2026 | Post "Soft Opening 5 Oktober 2026" di Instagram yang sama | Awal periode data |
-| Kanal penjualan: di tempat, WhatsApp (makan di tempat dan pickup Gojek) | Dokumen Interview & Use Case UMKM (wawancara PIC, 27 Okt 2026) | `order_source`, `order_type` |
-| Struktur tabel dan nama kolom | ERD back-end (`ERD_taichankating.png`, Drive folder 03 - Data & AI, 23 Nov 2026) | Skema keempat CSV |
-| Jenis pesanan (makan di tempat / bungkus / pickup) | Project Plan A26-CS110 dan brief task T22 | Kolom `order_type` (belum ada di ERD) |
-| Volume harian, jam ramai, pola akhir pekan dan viral, pilihan menu, porsi kanal, metode bayar, pesanan batal, peluang menambah minuman dan pelengkap | **Asumsi tim**, belum dari pengamatan | Bagian `ASUMSI` di `generate_data.py` |
-
-Advisor (sesi mentoring) menyarankan data sintetis untuk MVP, jadi data ini dipakai sampai ada catatan transaksi nyata dari aplikasi. Begitu aplikasi kasir dipakai, data nyata bisa diambil dari API (`GET /v1/reports/daily`, `GET /v1/reports/summary`) atau langsung dari database.
-
-## Sinkron dengan aplikasi
-
-Angka di `output/` dan angka di halaman Rekap (T36) dan Dasbor (T37) dihitung dengan definisi yang sama:
-
-- pesanan dihitung = status bukan `dibatalkan` dan sudah `lunas`
-- penjualan (omzet) = jumlah `total_price` pesanan yang dihitung
-- rata-rata transaksi = penjualan ÷ pesanan
-
-Test API (`apps/api/test/reports.test.ts`) mengisi database dari CSV di `data/`, lalu memastikan hasil endpoint laporan sama persis dengan `output/rekap_harian.csv`, `penjualan_per_menu.csv`, dan `pesanan_per_jam.csv`. Kalau `generate_data.py` atau notebook diubah, jalankan ulang keduanya lalu `bun run test` dari root repo. Definisi lengkap: [`docs/api-contract.md`](../docs/api-contract.md#definisi-angka).
-
-Mengulang data dari awal:
+Untuk menjalankan ulang semua sel dari terminal:
 
 ```bash
-cd ds
-python generate_data.py
 jupyter nbconvert --to notebook --execute --inplace analisis_penjualan_taichan_kating.ipynb
 ```
 
+Google Colab tidak bisa mengakses database di laptop. Untuk Colab, pakai database online (Supabase/Neon) lalu set `DATABASE_URL` di sel Setup.
+
+### Pertanyaan bisnis di notebook
+
+1. Jam dan hari apa transaksi paling ramai?
+2. Menu apa yang paling laku, menu mana yang perlu dievaluasi (matriks menu), dan menu apa yang sering dibeli bersama?
+3. Berapa rata-rata nilai transaksi, dan apakah berbeda antar kanal?
+4. Seberapa besar porsi WhatsApp dan QR meja dibanding kasir, dan bagaimana trennya?
+5. Berapa lama pembeli menunggu, dan di jam berapa antrean paling lambat?
+6. Seberapa sering pesanan batal dan pembayaran gagal, dan apa penyebabnya?
+
+Urutan notebook: masalah dan peran data → gathering → assessing → persiapan data → EDA → enam pertanyaan → pelanggan → validasi (vs view SQL dan API) → ringkasan → pemetaan ke endpoint dasbor → kesimpulan dan rekomendasi.
+
+## Layanan analytics (`ds/api`)
+
+Backend khusus dasbor penjual: 20 endpoint `GET` (ringkasan KPI, kondisi hari ini, insight otomatis, tren dan perkiraan, menu, matriks menu, pasangan menu, keranjang, jam ramai, kanal, pelanggan, meja QR, waktu tunggu, pembatalan, pembayaran, ekspor CSV). Layanan ini hanya membaca database.
+
+```bash
+cd ds/api
+python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+.venv/bin/uvicorn app.main:app --env-file ../.env --reload --port 8001
+```
+
+Docs interaktif ada di `http://localhost:8001/docs`. Penjelasan lengkap tiap endpoint, contoh respons, rancangan halaman dasbor, dan cara test ada di [`api/README.md`](./api/README.md).
+
 ## Keterbatasan
 
-- Semua pola transaksi (volume, jam, menu, kanal, metode bayar) adalah asumsi tim, jadi hasil notebook menunjukkan cara analisis, bukan temuan tentang warung. Kesimpulan harus ditulis ulang setelah ada data nyata dari aplikasi.
-- Bagian 9 notebook memastikan hasil analisis kembali ke asumsi generator; itu cek konsistensi, bukan validasi terhadap kenyataan.
-- Nama pelanggan berupa nama samaran (`Pelanggan 001` dst.); tidak ada data pribadi.
+- Pola transaksi masih data dummy, jadi kesimpulan di notebook menunjukkan **cara membaca** data, bukan fakta tentang warung. Angkanya harus dibaca ulang setelah ada data nyata.
+- Data dummy dimulai 1 Sep 2026, sebelum soft opening (5 Okt 2026).
+- Pelanggan hanya bisa dikenali dari nomor WhatsApp atau perangkat QR (±46% transaksi). Pesanan kasir tidak punya identitas pembeli.
+- Belum ada data modal bahan, jadi matriks menu memakai harga jual sebagai pengganti margin.

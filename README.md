@@ -51,7 +51,7 @@ DS menjadi satu sumber data dan definisi angka, supaya kasir, dasbor, AI, dan no
 flowchart TB
   SRC["Sumber nyata<br/>menu, harga, jam buka, kanal"]
   APP["Data aplikasi<br/>transaksi nyata (setelah dipakai warung)"]
-  DS["Data Science<br/>generate_data.py, notebook, definisi angka"]
+  DS["Data Science<br/>notebook, analytics API, definisi angka"]
   FS["Full-Stack<br/>seed database, test laporan"]
   AI["Gen AI<br/>menu, FAQ, dataset intent"]
   OW["Owner UMKM<br/>rekap, dasbor, rekomendasi"]
@@ -63,12 +63,12 @@ flowchart TB
   DS --> OW
 ```
 
-| Role       | Dari DS                                                             | Di repo                                                           |
-| ---------- | ------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Full-Stack | Data awal database, angka acuan untuk test laporan                  | `ds/data/*.csv` (`bun run db:seed`), `ds/output/*.csv` (test API) |
-| Gen AI     | Menu untuk latih/uji model, FAQ, dataset chat berlabel intent (T24) | `ds/data/menus.csv`; FAQ dan T24 menyusul                         |
-| Owner UMKM | Jawaban pertanyaan bisnis dan rekomendasi                           | Kesimpulan notebook, halaman `/rekap` (T36) dan `/dasbor` (T37)   |
-| Semua role | Definisi omzet, pesanan, rata-rata transaksi                        | [`docs/api-contract.md`](docs/api-contract.md#definisi-angka)     |
+| Role       | Dari DS                                                             | Di repo                                                                   |
+| ---------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Full-Stack | Data awal database, angka acuan untuk test laporan                  | `apps/api/seed/*.csv` (`bun run db:seed`), `apps/api/test/fixtures/*.csv` |
+| Gen AI     | Menu untuk latih/uji model, FAQ, dataset chat berlabel intent (T24) | `GET /v1/menus`, `apps/api/seed/menus.csv`; FAQ dan T24 menyusul          |
+| Owner UMKM | Jawaban pertanyaan bisnis dan rekomendasi                           | Kesimpulan notebook, analytics API `ds/api`, `/rekap` dan `/dasbor`       |
+| Semua role | Definisi omzet, pesanan, rata-rata transaksi                        | [`docs/api-contract.md`](docs/api-contract.md#definisi-angka)             |
 
 ### User flow satu pesanan
 
@@ -122,7 +122,7 @@ sequenceDiagram
 
 - Semua halaman hanya bicara ke API; harga dan total dihitung server dari database.
 - Polling 5 detik = `LIVE_INTERVAL` di `apps/web/src/lib/query/options.ts`. Belum memakai websocket.
-- Langkah `DS ->> DB` adalah rencana. Selama aplikasi belum dipakai di warung, DS memakai data sintetis di `ds/data`.
+- DS membaca database SQL `taichan_kating` (data dummy dari `taichan_kating_full.sql`) lewat notebook dan layanan analytics `ds/api`.
 
 ### Status pesanan
 
@@ -190,7 +190,7 @@ erDiagram
   }
 ```
 
-Sumber: `apps/api/src/db/schema.ts`. Nama kolom sama dengan `ds/data/DATA_DICTIONARY.md`, kecuali `order_details` di data DS menjadi `order_items` di database.
+Sumber: `apps/api/src/db/schema.ts`. Nama kolom sama dengan `apps/api/seed/DATA_DICTIONARY.md`, kecuali `order_details` di data DS menjadi `order_items` di database.
 
 ## Tim
 
@@ -214,14 +214,14 @@ Sumber: `apps/api/src/db/schema.ts`. Nama kolom sama dengan `ds/data/DATA_DICTIO
 | Web (`apps/web`)     | Astro (static) + React islands, Tailwind CSS v4, komponen shadcn/radix, TanStack Query + Table, Recharts |
 | FE ↔ BE              | Eden Treaty: tipe request/response diambil langsung dari kode API, tanpa generate                        |
 | Gen AI (`ai/`)       | FastAPI, Pydantic                                                                                        |
-| Data Science (`ds/`) | Python, pandas, Jupyter                                                                                  |
+| Data Science (`ds/`) | Python, pandas, Jupyter, FastAPI (analytics API)                                                         |
 
 ```text
 apps/api          REST API + skema DB + migrasi
 apps/web          Front-end
 packages/shared   Enum domain, label, format rupiah/tanggal (dipakai api & web)
 ai/               Layanan intent & ekstraksi pesanan untuk bot
-ds/               Data sintetis, notebook analisis, output rekap
+ds/               Notebook analisis + analytics API (baca DB SQL)
 docs/             Kontrak API lintas tim + openapi.json
 ```
 
@@ -234,7 +234,7 @@ bun install
 cp .env.example .env
 bun run db:up          # Postgres di localhost:5432
 bun run db:migrate     # buat tabel
-bun run db:seed        # 13 menu + 57 hari data sintetis dari ds/data
+bun run db:seed        # 13 menu + 57 hari data sintetis dari apps/api/seed
 bun run dev            # API http://localhost:3000  ·  Web http://localhost:4321
 ```
 
@@ -257,20 +257,21 @@ AI dan DS memakai Python; lihat [`ai/README.md`](ai/README.md) dan [`ds/README.m
 
 ## Dokumentasi
 
-| Dokumen                                                    | Isi                                               |
-| ---------------------------------------------------------- | ------------------------------------------------- |
-| [`docs/api-contract.md`](docs/api-contract.md)             | Kontrak lintas tim (Full-Stack, Gen AI, DS)       |
-| [`docs/demo-umkm.md`](docs/demo-umkm.md)                   | Skenario demo ke UMKM dan lembar feedback         |
-| [`ds/README.md`](ds/README.md)                             | Notebook analisis, akses data, sumber data        |
-| [`ds/data/DATA_DICTIONARY.md`](ds/data/DATA_DICTIONARY.md) | Kolom setiap CSV dan asumsi data sintetis         |
-| [`ai/README.md`](ai/README.md)                             | Layanan intent dan ekstraksi pesanan              |
-| [`AGENTS.md`](AGENTS.md)                                   | Aturan kode untuk anggota tim dan AI coding agent |
+| Dokumen                                                                | Isi                                               |
+| ---------------------------------------------------------------------- | ------------------------------------------------- |
+| [`docs/api-contract.md`](docs/api-contract.md)                         | Kontrak lintas tim (Full-Stack, Gen AI, DS)       |
+| [`docs/demo-umkm.md`](docs/demo-umkm.md)                               | Skenario demo ke UMKM dan lembar feedback         |
+| [`ds/README.md`](ds/README.md)                                         | Notebook analisis, sumber data SQL                |
+| [`ds/api/README.md`](ds/api/README.md)                                 | Analytics API untuk dasbor penjual                |
+| [`apps/api/seed/DATA_DICTIONARY.md`](apps/api/seed/DATA_DICTIONARY.md) | Kolom CSV seed apps/api (data sintetis)           |
+| [`ai/README.md`](ai/README.md)                                         | Layanan intent dan ekstraksi pesanan              |
+| [`AGENTS.md`](AGENTS.md)                                               | Aturan kode untuk anggota tim dan AI coding agent |
 
 ## Kontrak API
 
 [`docs/api-contract.md`](docs/api-contract.md): endpoint, format error, alur status pesanan, definisi omzet/pesanan/rata-rata, kontrak bot Telegram dan layanan AI. Spesifikasi mesin: [`docs/openapi.json`](docs/openapi.json), dibuat dari kode dan dicek CI.
 
-Angka rekap dan dasbor memakai definisi yang sama dengan notebook DS. Test API membandingkan hasil endpoint dengan `ds/output/*.csv` untuk setiap hari data.
+Angka rekap dan dasbor memakai definisi yang sama dengan DS. Test API membandingkan hasil endpoint dengan `apps/api/test/fixtures/*.csv` untuk setiap hari data.
 
 ## Deploy
 
@@ -306,4 +307,4 @@ Semua bisa di free tier. Urutan: database → API → web → AI.
 
 ## Sumber data
 
-Data penjualan di `ds/data` adalah data sintetis (saran advisor untuk MVP) yang dibuat oleh `ds/generate_data.py` dengan menu dan harga Taichan Kating; pola transaksinya asumsi tim. Rincian: [`ds/README.md`](ds/README.md).
+Analisis DS (`ds/`) membaca database SQL `taichan_kating` berisi data dummy dari `taichan_kating_full.sql` (1 Sep – 23 Nov 2026). Seed `apps/api` memakai data sintetis lama di `apps/api/seed` (5 Okt – 30 Nov 2026). Menu dan harga dari Instagram Taichan Kating; pola transaksinya data dummy. Rincian: [`ds/README.md`](ds/README.md).

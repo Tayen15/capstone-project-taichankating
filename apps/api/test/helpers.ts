@@ -6,7 +6,7 @@ import { type Database, MIGRATIONS_FOLDER } from '../src/db/client.ts'
 import * as schema from '../src/db/schema.ts'
 import { seedMenus } from '../src/db/seed.ts'
 
-/** Postgres in-memory (PGlite) + migrasi asli + menu dari ds/data/menus.csv. */
+/** Postgres in-memory (PGlite) + migrasi asli + menu dari seed/menus.csv. */
 export async function createTestDb() {
   const client = new PGlite()
   const pg = drizzle(client, { schema, casing: 'snake_case' })

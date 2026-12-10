@@ -1,6 +1,6 @@
 /**
- * Validasi T36/T37: angka rekap dari API harus sama dengan hasil notebook DS
- * (ds/output/*.csv) saat database diisi data sintetis yang sama.
+ * Validasi T36/T37: angka rekap dari API harus sama dengan acuan di test/fixtures/*.csv
+ * (hasil notebook DS versi CSV) saat database diisi data sintetis yang sama (apps/api/seed).
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import type { Database } from '../src/db/client.ts'
@@ -12,7 +12,7 @@ let db: Database
 let close: () => Promise<void>
 
 async function readCsv(path: string) {
-  const text = await Bun.file(new URL(`../../../ds/output/${path}`, import.meta.url)).text()
+  const text = await Bun.file(new URL(`./fixtures/${path}`, import.meta.url)).text()
   const [header, ...lines] = text.trim().split(/\r?\n/)
   const keys = header!.split(',')
   return lines.map((line) => Object.fromEntries(line.split(',').map((v, i) => [keys[i]!, v])))
@@ -25,8 +25,8 @@ beforeAll(async () => {
 }, 60_000)
 afterAll(() => close())
 
-describe('reports match DS notebook output', () => {
-  test('daily recap equals ds/output/rekap_harian.csv for every day', async () => {
+describe('reports match fixture output', () => {
+  test('daily recap equals fixtures/rekap_harian.csv for every day', async () => {
     const expected = await readCsv('rekap_harian.csv')
     expect(expected.length).toBeGreaterThan(50)
     for (const row of expected) {
@@ -37,7 +37,7 @@ describe('reports match DS notebook output', () => {
     }
   })
 
-  test('menu sales over full range equal ds/output/penjualan_per_menu.csv', async () => {
+  test('menu sales over full range equal fixtures/penjualan_per_menu.csv', async () => {
     const expected = await readCsv('penjualan_per_menu.csv')
     const summary = await getSalesSummary(db, { from: '2026-10-05', to: '2026-11-30' })
     const top = new Map(summary.topMenus.map((m) => [m.menuName, m]))
@@ -47,7 +47,7 @@ describe('reports match DS notebook output', () => {
     }
   })
 
-  test('average orders per hour equal ds/output/pesanan_per_jam.csv', async () => {
+  test('average orders per hour equal fixtures/pesanan_per_jam.csv', async () => {
     const expected = await readCsv('pesanan_per_jam.csv')
     const summary = await getSalesSummary(db, { from: '2026-10-05', to: '2026-11-30' })
     for (const row of expected) {

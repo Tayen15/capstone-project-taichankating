@@ -1,6 +1,6 @@
 /**
  * Skema database. Nama tabel dan kolom mengikuti ERD back-end (T14) dan
- * ds/data/DATA_DICTIONARY.md supaya data DS bisa langsung di-seed.
+ * apps/api/seed/DATA_DICTIONARY.md supaya data DS bisa langsung di-seed.
  *
  * Ubah skema -> `bun run db:generate` -> commit file baru di apps/api/drizzle/.
  */
@@ -50,7 +50,7 @@ const timestamps = {
 export const menus = pgTable(
   'menus',
   {
-    /** `M01`..`M13`, sama dengan ds/data/menus.csv */
+    /** `M01`..`M13`, sama dengan seed/menus.csv */
     id: text('id').primaryKey(),
     name: text('name').notNull(),
     category: menuCategory('category').notNull(),

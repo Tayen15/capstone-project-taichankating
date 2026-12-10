@@ -15,7 +15,6 @@ COPY --from=deps /app/apps/api/node_modules ./apps/api/node_modules
 COPY package.json ./
 COPY packages/shared ./packages/shared
 COPY apps/api ./apps/api
-COPY ds/data ./ds/data
 WORKDIR /app/apps/api
 USER bun
 EXPOSE 3000

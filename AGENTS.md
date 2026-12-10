@@ -15,7 +15,7 @@ apps/api          Elysia + Drizzle + Postgres. Sumber tipe untuk web (Eden) dan 
 apps/web          Astro (static) + React islands + Tailwind v4 + komponen shadcn.
 packages/shared   Enum domain, label Indonesia, format rupiah/tanggal. Dipakai api & web.
 ai/               FastAPI (Python) untuk intent & ekstraksi pesanan. Terpisah dari bun.
-ds/               Notebook, data sintetis, output rekap. Python.
+ds/               Notebook analisis + layanan analytics ds/api (FastAPI). Baca DB SQL. Python.
 docs/             api-contract.md (kontrak lintas tim), openapi.json (dibuat dari kode).
 ```
 
@@ -27,7 +27,7 @@ Runtime JS: **bun** (bukan npm/pnpm/yarn). Jalankan dari root.
 | --------------------------------------- | -------------------------------------------------------------------- |
 | `bun install`                           | Install semua workspace                                              |
 | `bun run db:up`                         | Postgres 17 lewat docker compose                                     |
-| `bun run db:migrate && bun run db:seed` | Buat tabel, isi menu + data sintetis dari `ds/data`                  |
+| `bun run db:migrate && bun run db:seed` | Buat tabel, isi menu + data sintetis dari `apps/api/seed`            |
 | `bun run dev`                           | API (:3000) + web (:4321)                                            |
 | `bun run check`                         | fmt:check + lint + typecheck + test. **Wajib lolos sebelum commit.** |
 | `bun run fmt` / `bun run lint:fix`      | Rapikan format (oxfmt) / perbaiki lint (oxlint)                      |
@@ -51,7 +51,7 @@ Test API memakai PGlite (Postgres in-process), jadi tidak butuh Docker. Python: 
 - Lempar `new AppError(status, 'KODE_ERROR', 'Pesan Indonesia')`. Jangan `throw new Error` untuk error bisnis; jangan isi properti `code` (bentrok dengan Elysia).
 - Harga dan total dihitung server dari database. Jangan percaya angka dari klien.
 - Ubah skema DB: edit `schema.ts` → `bun run db:generate` → commit file di `drizzle/`. Jangan edit migrasi yang sudah di-merge.
-- Definisi angka laporan harus tetap sama dengan notebook DS. `test/reports.test.ts` membandingkan dengan `ds/output/*.csv`.
+- Definisi angka laporan harus tetap sama dengan DS. `test/reports.test.ts` membandingkan dengan `test/fixtures/*.csv`.
 
 ### Web (`apps/web`)
 
@@ -70,7 +70,8 @@ Test API memakai PGlite (Postgres in-process), jadi tidak butuh Docker. Python: 
 
 - AI: skema Pydantic di `ai/app/schemas.py` harus sesuai `docs/api-contract.md`. JSON camelCase.
 - Playbook Asah: model utama dilatih tim dari data DS; **jangan** pakai model siap pakai atau API ChatGPT/LLM pihak ketiga sebagai model utama.
-- DS: `ds/data/*.csv` dibuat oleh `ds/generate_data.py` (sintetis); jangan edit manual. Ubah skrip → jalankan ulang skrip + notebook → `bun run test`.
+- DS: notebook dan layanan analytics `ds/api` (FastAPI, read-only) membaca database SQL `taichan_kating` (`taichan_kating_full.sql`), bukan CSV. `cd ds/api && pytest`, `ruff check .`; setelah ubah endpoint jalankan `python scripts/export_openapi.py`.
+- Seed `apps/api/seed/*.csv` dan `apps/api/test/fixtures/*.csv` adalah data sintetis lama yang dibekukan; jangan edit manual.
 
 ## Kontrak
 

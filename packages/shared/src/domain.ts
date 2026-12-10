@@ -1,6 +1,6 @@
 /**
  * Nilai enum domain Taichan Kating. Satu sumber kebenaran untuk API (validasi, enum DB)
- * dan web (label UI). Nilai mengikuti ds/data/DATA_DICTIONARY.md.
+ * dan web (label UI). Nilai mengikuti apps/api/seed/DATA_DICTIONARY.md.
  */
 
 export const MENU_CATEGORIES = ['sate', 'minuman', 'pelengkap', 'add_on'] as const
