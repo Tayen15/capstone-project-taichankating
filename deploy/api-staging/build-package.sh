@@ -30,7 +30,8 @@ cp deploy/api-staging/docker-compose.yml deploy/api-staging/.env.example \
   deploy/api-staging/README.md "$out/"
 chmod +x "$out/deploy.sh"
 (cd "$out" && shasum -a 256 "taichan-api-$tag.tar.gz" > SHA256SUMS)
-tar -C dist -czf "dist/$name.tgz" "$name"
+# COPYFILE_DISABLE/--no-xattrs: jangan bawa metadata macOS (file ._*) ke server Linux.
+COPYFILE_DISABLE=1 tar --no-xattrs -C dist -czf "dist/$name.tgz" "$name"
 
 echo "Paket: dist/$name.tgz ($(du -h "dist/$name.tgz" | cut -f1))"
 echo "Kirim: scp dist/$name.tgz asqara@100.69.80.100:~/server/apps/"

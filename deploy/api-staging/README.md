@@ -28,7 +28,7 @@ ssh asqara@100.69.80.100
 mkdir -p ~/server/apps/taichan-api-staging && cd ~/server/apps/taichan-api-staging
 tar -xzf ~/server/apps/taichan-api-staging-<tag>.tgz --strip-components=1   # .env tidak ikut tertimpa
 sha256sum -c SHA256SUMS
-cp -n .env.example .env && chmod 600 .env && nano .env      # isi semua nilai (lihat bagian 3)
+[ -f .env ] || cp .env.example .env; chmod 600 .env && nano .env   # isi semua nilai (bagian 3)
 ```
 
 **nginx** (butuh sudo):
