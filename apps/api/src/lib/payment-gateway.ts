@@ -132,8 +132,8 @@ export function verifyHmacSignature(
   } else {
     const sig = header.trim().replace(/^sha256=/i, '')
     candidates.push({ sig, payload: rawBody })
-    if (timestampHeader) {
-      if (!fresh(timestampHeader)) return false
+    // Pola berbasis timestamp hanya dicoba kalau timestamp masih segar (anti-replay).
+    if (timestampHeader && fresh(timestampHeader)) {
       candidates.push({ sig, payload: `${timestampHeader}.${rawBody}` })
     }
   }

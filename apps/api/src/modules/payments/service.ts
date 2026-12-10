@@ -148,10 +148,34 @@ export async function handleWebhook(db: Database, gateway: PaymentGateway, input
   } catch {
     throw new AppError(400, 'BAD_REQUEST', 'Body webhook bukan JSON')
   }
-  const event = gateway.parseWebhook(json)
-  if (!event) throw new AppError(400, 'BAD_REQUEST', 'Webhook tanpa orderReference yang valid')
-
   const signatureValid = gateway.verifySignature(input.rawBody, input.headers)
+  const parsed = gateway.parseWebhook(json)
+  // Ngonlenin mengirim jenis & id event di header (x-ngonlenin-event, x-ngonlenin-event-id).
+  const eventType = input.headers.get('x-ngonlenin-event')?.trim() || parsed?.eventType || null
+  const eventId = input.headers.get('x-ngonlenin-event-id')?.trim() || parsed?.eventId || null
+
+  // Event selain pembayaran (mis. webhook.test dari dashboard, order.*) tidak mengubah apa pun.
+  // Tetap diverifikasi: tanda tangan salah → 401 supaya salah secret terlihat di dashboard Ngonlenin.
+  const isPaymentEvent = eventType ? eventType.startsWith('payment.') : parsed !== null
+  if (!isPaymentEvent || !parsed) {
+    if (!signatureValid) {
+      throw new AppError(
+        401,
+        'INVALID_SIGNATURE',
+        'Tanda tangan webhook tidak valid. Cek NGONLENIN_WEBHOOK_SECRET.',
+      )
+    }
+    if (isPaymentEvent) {
+      // Event pembayaran sah tapi bentuk payload tidak dikenali: catat strukturnya (tanpa nilai).
+      console.warn('Webhook pembayaran tanpa orderReference dikenali', {
+        eventType,
+        eventId,
+        keys: Object.keys((json as Record<string, unknown>) ?? {}),
+      })
+    }
+    return { result: 'ignored' as const }
+  }
+  const event = { ...parsed, eventId, eventType }
 
   // Hanya ref milik pembayaran gateway kita yang diproses lebih lanjut (cegah amplifikasi).
   const [own] = await db

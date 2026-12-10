@@ -794,6 +794,8 @@ merchant, lalu menerapkannya lewat fungsi SQL `apply_payment_event` (idempoten, 
 aman dari webhook dobel / urutan terbalik). Webhook palsu tidak bisa membuat pesanan lunas.
 Event dengan tanda tangan salah atau ref asing dicatat di `GET /v1/payments/issues`.
 
+Event selain `payment.*` (mis. `webhook.test`) dijawab 200 `ignored` kalau tanda tangannya sah, 401 kalau tidak.
+
 Balasan 200 = diterima (termasuk duplikat). 503 = API Ngonlenin tidak bisa dihubungi, kirim ulang nanti.
 
 | Parameter | Lokasi | Tipe | Wajib | Keterangan |
@@ -807,6 +809,7 @@ Balasan 200 = diterima (termasuk duplikat). 503 = API Ngonlenin tidak bisa dihub
 | --- | --- |
 | 200 | WebhookAck |
 | 400 | ApiError |
+| 401 | ApiError |
 | 413 | ApiError |
 | 429 | ApiError |
 | 502 | ApiError |

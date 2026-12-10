@@ -231,7 +231,37 @@ describe('Ngonlenin gateway & webhook security', () => {
     const bad = await t.req('POST', '/v1/webhooks/ngonlenin', { raw: '{not json' })
     expect(bad.status).toBe(400)
     const noRef = await webhook({ type: 'payment.paid', data: {} })
-    expect(noRef.status).toBe(400)
+    expect(noRef.status).toBe(200)
+    expect(noRef.body.result).toBe('ignored')
+  })
+
+  test('webhook.test from the dashboard is acknowledged only with a valid signature', async () => {
+    const payload = { id: 'evt_test', type: 'webhook.test', data: { message: 'hello' } }
+    const raw = JSON.stringify(payload)
+    const ts = String(Math.floor(Date.now() / 1000))
+    const headers = {
+      'x-ngonlenin-event': 'webhook.test',
+      'x-ngonlenin-event-id': '01a26027-17a0-7582-8a60-01f3a91dabf0',
+      'x-ngonlenin-timestamp': ts,
+    }
+    // Format asli Ngonlenin: sha256=<hex>, plus header timestamp.
+    const ok = await t.req('POST', '/v1/webhooks/ngonlenin', {
+      raw,
+      headers: { ...headers, 'x-ngonlenin-signature': `sha256=${sign(raw)}` },
+    })
+    expect(ok.status).toBe(200)
+    expect(ok.body).toEqual({ received: true, result: 'ignored' })
+    const signedWithTs = await t.req('POST', '/v1/webhooks/ngonlenin', {
+      raw,
+      headers: { ...headers, 'x-ngonlenin-signature': `sha256=${sign(`${ts}.${raw}`)}` },
+    })
+    expect(signedWithTs.status).toBe(200)
+    const bad = await t.req('POST', '/v1/webhooks/ngonlenin', {
+      raw,
+      headers: { ...headers, 'x-ngonlenin-signature': 'sha256=deadbeef' },
+    })
+    expect(bad.status).toBe(401)
+    expect(bad.body.error.code).toBe('INVALID_SIGNATURE')
   })
 
   test('payment.expired closes the pending QRIS; a late "paid" after cancel requires refund', async () => {

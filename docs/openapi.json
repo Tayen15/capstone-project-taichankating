@@ -8461,7 +8461,7 @@
         ],
         "operationId": "receiveNgonleninWebhook",
         "summary": "Webhook pembayaran Ngonlenin (payment.paid, payment.expired)",
-        "description": "Daftarkan URL ini di dashboard Ngonlenin (Webhooks → Endpoints) untuk event `payment.paid` dan\n`payment.expired`, lalu simpan secret-nya di `NGONLENIN_WEBHOOK_SECRET`.\n\n**Keamanan:** tanda tangan `x-ngonlenin-signature` (dan `-next` saat rotasi secret) diverifikasi\ndengan perbandingan waktu-konstan. Status lunas **tidak** diambil dari isi webhook: API selalu\nmengonfirmasi status ke `GET /merchants/{id}/external/payments/{orderReference}` memakai API key\nmerchant, lalu menerapkannya lewat fungsi SQL `apply_payment_event` (idempoten, cek nominal,\naman dari webhook dobel / urutan terbalik). Webhook palsu tidak bisa membuat pesanan lunas.\nEvent dengan tanda tangan salah atau ref asing dicatat di `GET /v1/payments/issues`.\n\nBalasan 200 = diterima (termasuk duplikat). 503 = API Ngonlenin tidak bisa dihubungi, kirim ulang nanti.",
+        "description": "Daftarkan URL ini di dashboard Ngonlenin (Webhooks → Endpoints) untuk event `payment.paid` dan\n`payment.expired`, lalu simpan secret-nya di `NGONLENIN_WEBHOOK_SECRET`.\n\n**Keamanan:** tanda tangan `x-ngonlenin-signature` (dan `-next` saat rotasi secret) diverifikasi\ndengan perbandingan waktu-konstan. Status lunas **tidak** diambil dari isi webhook: API selalu\nmengonfirmasi status ke `GET /merchants/{id}/external/payments/{orderReference}` memakai API key\nmerchant, lalu menerapkannya lewat fungsi SQL `apply_payment_event` (idempoten, cek nominal,\naman dari webhook dobel / urutan terbalik). Webhook palsu tidak bisa membuat pesanan lunas.\nEvent dengan tanda tangan salah atau ref asing dicatat di `GET /v1/payments/issues`.\n\nEvent selain `payment.*` (mis. `webhook.test`) dijawab 200 `ignored` kalau tanda tangannya sah, 401 kalau tidak.\n\nBalasan 200 = diterima (termasuk duplikat). 503 = API Ngonlenin tidak bisa dihubungi, kirim ulang nanti.",
         "parameters": [
           {
             "name": "x-ngonlenin-signature",
@@ -8505,6 +8505,16 @@
             }
           },
           "400": {
+            "description": "Format error seragam untuk semua endpoint",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
             "description": "Format error seragam untuk semua endpoint",
             "content": {
               "application/json": {
