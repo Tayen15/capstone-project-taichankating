@@ -9,7 +9,9 @@ import {
   formatTime,
 } from '@taichan/shared'
 import { Ban, ChefHat, CircleCheck, Copy, HandPlatter, QrCode, Wallet } from 'lucide-react'
+import { useState } from 'react'
 import { toast } from 'sonner'
+import { OrderQrDialog } from '@/components/app/order-qr-dialog'
 import { OrderStatusBadge, OrderTypeBadge, PaymentBadge } from '@/components/app/status-badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -36,6 +38,7 @@ const accent: Record<OrderStatus, string> = {
 }
 
 export function OrderCard({ order }: { order: Order }) {
+  const [qrOpen, setQrOpen] = useState(false)
   const updateStatus = useUpdateStatus()
   const recordPayment = useRecordPayment()
   const updateChecklist = useUpdateChecklist()
@@ -164,9 +167,14 @@ export function OrderCard({ order }: { order: Order }) {
       )}
 
       <div className="flex justify-between gap-2 px-4">
-        <Button size="sm" variant="ghost" onClick={copyLink}>
-          <Copy /> Link pembeli
-        </Button>
+        <div className="flex items-center gap-1">
+          <Button size="sm" variant="ghost" onClick={copyLink}>
+            <Copy /> Link pembeli
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => setQrOpen(true)}>
+            <QrCode /> QR
+          </Button>
+        </div>
         {(order.status === 'antre' || order.status === 'diproses') && (
           <Button
             size="sm"
@@ -179,6 +187,13 @@ export function OrderCard({ order }: { order: Order }) {
           </Button>
         )}
       </div>
+      <OrderQrDialog
+        open={qrOpen}
+        onOpenChange={setQrOpen}
+        orderId={order.id}
+        queueNumber={order.queueNumber}
+        customerName={order.customerName}
+      />
     </Card>
   )
 }

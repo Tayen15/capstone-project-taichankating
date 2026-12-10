@@ -4,6 +4,7 @@ import { ShoppingCart } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { AppProviders } from '@/components/app/app-providers'
+import { OrderQrDialog } from '@/components/app/order-qr-dialog'
 import { ErrorState, GridSkeleton } from '@/components/app/states'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -15,7 +16,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { menuQueries, useCreateOrder } from '@/lib/query'
-import { buyerLink } from '@/lib/links'
 import {
   type Cart,
   type CartLine,
@@ -41,6 +41,11 @@ function Kasir() {
   const [cart, setCart] = useState<Cart>({})
   const [form, setForm] = useState<CheckoutForm>(initialForm)
   const [cartOpen, setCartOpen] = useState(false)
+  const [qrOrder, setQrOrder] = useState<{
+    id: string
+    queueNumber: number
+    customerName: string | null
+  } | null>(null)
 
   const menuList = menus.data ?? []
   const total = cartTotal(cart, menuList)
@@ -69,8 +74,13 @@ function Kasir() {
           description: `${formatRupiah(order.totalPrice)} · diteruskan ke dapur`,
           duration: 8000,
           action: {
-            label: 'Salin link pembeli',
-            onClick: () => void navigator.clipboard?.writeText(buyerLink(order.id)),
+            label: 'Lihat QR',
+            onClick: () =>
+              setQrOrder({
+                id: order.id,
+                queueNumber: order.queueNumber,
+                customerName: order.customerName,
+              }),
           },
         })
       },
@@ -128,6 +138,15 @@ function Kasir() {
           {panel}
         </DialogContent>
       </Dialog>
+      <OrderQrDialog
+        open={Boolean(qrOrder)}
+        onOpenChange={(open) => {
+          if (!open) setQrOrder(null)
+        }}
+        orderId={qrOrder?.id ?? null}
+        queueNumber={qrOrder?.queueNumber}
+        customerName={qrOrder?.customerName}
+      />
     </div>
   )
 }

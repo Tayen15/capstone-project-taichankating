@@ -7,12 +7,21 @@ import {
   formatRupiah,
   formatTime,
 } from '@taichan/shared'
-import { Check, ChefHat, Clock, HandPlatter, PartyPopper, RefreshCw } from 'lucide-react'
-import { useSyncExternalStore } from 'react'
+import { Check, ChefHat, Clock, HandPlatter, PartyPopper, QrCode, RefreshCw } from 'lucide-react'
+import QRCode from 'qrcode'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { AppProviders } from '@/components/app/app-providers'
 import { EmptyState, ErrorState } from '@/components/app/states'
 import { PaymentBadge } from '@/components/app/status-badge'
+import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
 import { queueQueries } from '@/lib/query'
 import { cn } from '@/lib/utils'
@@ -46,6 +55,20 @@ function useOrderParam(): string | undefined {
 function Tracker() {
   const orderId = useOrderParam()
   const ticket = useQuery(queueQueries.ticket(orderId ?? ''))
+  const [qrisOpen, setQrisOpen] = useState(false)
+  const [qrisImg, setQrisImg] = useState('')
+
+  useEffect(() => {
+    if (!qrisOpen || !ticket.data) return
+    let active = true
+    const payload = `TAICHAN-KATING|${ticket.data.id}|${ticket.data.totalPrice}`
+    void QRCode.toDataURL(payload, { width: 220, margin: 2 }).then((url) => {
+      if (active) setQrisImg(url)
+    })
+    return () => {
+      active = false
+    }
+  }, [qrisOpen, ticket.data])
 
   if (orderId === undefined) return <Skeleton className="h-96" />
   if (orderId === '') {
@@ -134,8 +157,45 @@ function Tracker() {
             <span>Total</span>
             <span className="font-mono tabular">{formatRupiah(t.totalPrice)}</span>
           </div>
+          {t.paymentStatus === 'belum_bayar' && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-1 w-full"
+              onClick={() => setQrisOpen(true)}
+            >
+              <QrCode className="size-4 text-primary" /> Lihat QRIS Pembayaran
+            </Button>
+          )}
         </CardContent>
       </Card>
+
+      <Dialog open={qrisOpen} onOpenChange={setQrisOpen}>
+        <DialogContent className="max-w-xs text-center">
+          <DialogHeader className="items-center text-center">
+            <DialogTitle>QRIS Taichan Kating</DialogTitle>
+            <DialogDescription>
+              Tunjukkan bukti bayar ke kasir untuk verifikasi antrean{' '}
+              {formatQueueNumber(t.queueNumber)}.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col items-center gap-3 py-2">
+            {qrisImg ? (
+              <img
+                src={qrisImg}
+                alt="QRIS Taichan Kating"
+                className="size-52 rounded-2xl border bg-white p-2"
+              />
+            ) : (
+              <div className="size-52 animate-pulse rounded-2xl bg-muted" />
+            )}
+            <p className="font-mono text-lg font-extrabold text-primary tabular">
+              {formatRupiah(t.totalPrice)}
+            </p>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <p className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
         <RefreshCw className={cn('size-3', ticket.isFetching && 'animate-spin')} />
