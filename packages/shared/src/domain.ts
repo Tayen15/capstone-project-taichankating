@@ -6,7 +6,7 @@
 export const MENU_CATEGORIES = ['sate', 'minuman', 'pelengkap', 'add_on'] as const
 export type MenuCategory = (typeof MENU_CATEGORIES)[number]
 
-export const ORDER_SOURCES = ['kasir', 'whatsapp', 'telegram'] as const
+export const ORDER_SOURCES = ['kasir', 'whatsapp', 'telegram', 'qr_meja'] as const
 export type OrderSource = (typeof ORDER_SOURCES)[number]
 
 export const ORDER_TYPES = ['makan_di_tempat', 'bungkus', 'pickup_gojek'] as const
@@ -50,3 +50,48 @@ export function isTakeaway(type: OrderType): boolean {
 
 /** Zona waktu bisnis. Jam buka 18.00-23.59 WIB, jadi satu hari bisnis = satu tanggal WIB. */
 export const BUSINESS_TIMEZONE = 'Asia/Jakarta'
+
+export const USER_ROLES = ['owner', 'kasir'] as const
+export type UserRole = (typeof USER_ROLES)[number]
+
+export const CHECKOUT_STATUSES = ['menunggu_bayar', 'lunas', 'kedaluwarsa', 'dibatalkan'] as const
+export type CheckoutStatus = (typeof CHECKOUT_STATUSES)[number]
+
+export const GATEWAY_PAYMENT_STATUSES = [
+  'pending',
+  'paid',
+  'failed',
+  'expired',
+  'cancelled',
+] as const
+export type GatewayPaymentStatus = (typeof GATEWAY_PAYMENT_STATUSES)[number]
+
+export const PAYMENT_EVENT_SOURCES = ['webhook', 'status_check', 'system', 'manual'] as const
+export type PaymentEventSource = (typeof PAYMENT_EVENT_SOURCES)[number]
+
+export const PAYMENT_EVENT_RESULTS = [
+  'applied',
+  'applied_late',
+  'refund_required',
+  'no_change',
+  'ignored_stale',
+  'ignored_final',
+  'amount_mismatch',
+  'invalid_signature',
+  'unknown_payment',
+] as const
+export type PaymentEventResult = (typeof PAYMENT_EVENT_RESULTS)[number]
+
+export const WA_DIRECTIONS = ['inbound', 'outbound'] as const
+export type WaDirection = (typeof WA_DIRECTIONS)[number]
+
+export const CHAT_INTENTS = [
+  'pesan',
+  'tanya_menu',
+  'tanya_harga',
+  'tanya_jam_buka',
+  'cek_antrean',
+  'sapaan',
+  'di_luar_konteks',
+] as const
+export type ChatIntent = (typeof CHAT_INTENTS)[number]

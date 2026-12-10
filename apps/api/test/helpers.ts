@@ -1,7 +1,7 @@
 import { PGlite } from '@electric-sql/pglite'
 import { drizzle } from 'drizzle-orm/pglite'
 import { migrate } from 'drizzle-orm/pglite/migrator'
-import { createApp } from '../src/app.ts'
+import { type AppOptions, createApp } from '../src/app.ts'
 import { type Database, MIGRATIONS_FOLDER } from '../src/db/client.ts'
 import * as schema from '../src/db/schema.ts'
 import { seedMenus } from '../src/db/seed.ts'
@@ -16,16 +16,24 @@ export async function createTestDb() {
   return { db, close: () => client.close() }
 }
 
-export async function createTestApp() {
+export async function createTestApp(options: Omit<AppOptions, 'db'> = {}) {
   const { db, close } = await createTestDb()
-  const app = createApp({ db })
+  const app = createApp({ db, ...options })
   return { app, db, close }
 }
 
-export function json(method: string, path: string, body?: unknown) {
+export function json(
+  method: string,
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = {},
+) {
   return new Request(`http://localhost${path}`, {
     method,
-    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+    headers: {
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      ...headers,
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
 }

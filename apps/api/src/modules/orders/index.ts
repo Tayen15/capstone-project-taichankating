@@ -1,5 +1,6 @@
 import { Elysia, t } from 'elysia'
 import type { Database } from '../../db/client.ts'
+import type { AuthHelper } from '../../lib/auth.ts'
 import { errorModel } from '../../lib/errors.ts'
 import { IsoDate } from '../../lib/schema.ts'
 import { OrderListQuery, orderModel } from './model.ts'
@@ -16,13 +17,14 @@ import {
 
 const OrderParams = t.Object({ id: t.String({ format: 'uuid' }) })
 
-export const ordersModule = (db: Database) =>
+export const ordersModule = (db: Database, auth: AuthHelper) =>
   new Elysia({ name: 'module.orders', prefix: '/orders', detail: { tags: ['Pesanan'] } })
     .use(errorModel)
     .use(orderModel)
     .get('', ({ query }) => listOrders(db, query), {
+      beforeHandle: auth.guard(['kasir', 'owner']),
       query: OrderListQuery,
-      response: { 200: 'OrderList' },
+      response: { 200: 'OrderList', 401: 'ApiError', 403: 'ApiError' },
       detail: {
         operationId: 'listOrders',
         summary: 'Daftar pesanan per tanggal (FIFO)',
@@ -37,9 +39,16 @@ export const ordersModule = (db: Database) =>
         return createOrder(db, body)
       },
       {
+        beforeHandle: auth.guard(['kasir', 'owner', 'service']),
         body: 'OrderCreate',
         parse: 'json',
-        response: { 201: 'Order', 422: 'ApiError' },
+        response: {
+          201: 'Order',
+          401: 'ApiError',
+          403: 'ApiError',
+          409: 'ApiError',
+          422: 'ApiError',
+        },
         detail: {
           operationId: 'createOrder',
           summary: 'Buat pesanan dan ambil nomor antrean',
@@ -54,10 +63,17 @@ export const ordersModule = (db: Database) =>
       detail: { operationId: 'getOrder', summary: 'Detail pesanan' },
     })
     .patch('/:id/status', ({ params, body }) => updateOrderStatus(db, params.id, body.status), {
+      beforeHandle: auth.guard(['kasir', 'owner']),
       params: OrderParams,
       body: 'OrderStatusUpdate',
       parse: 'json',
-      response: { 200: 'Order', 404: 'ApiError', 409: 'ApiError' },
+      response: {
+        200: 'Order',
+        401: 'ApiError',
+        403: 'ApiError',
+        404: 'ApiError',
+        409: 'ApiError',
+      },
       detail: {
         operationId: 'updateOrderStatus',
         summary: 'Ubah status pesanan',
@@ -72,10 +88,17 @@ export const ordersModule = (db: Database) =>
         return recordPayment(db, params.id, body)
       },
       {
+        beforeHandle: auth.guard(['kasir', 'owner']),
         params: OrderParams,
         body: 'PaymentCreate',
         parse: 'json',
-        response: { 201: 'Order', 404: 'ApiError', 409: 'ApiError' },
+        response: {
+          201: 'Order',
+          401: 'ApiError',
+          403: 'ApiError',
+          404: 'ApiError',
+          409: 'ApiError',
+        },
         detail: {
           operationId: 'recordPayment',
           summary: 'Catat pembayaran',
@@ -84,10 +107,17 @@ export const ordersModule = (db: Database) =>
       },
     )
     .patch('/:id/checklist', ({ params, body }) => updateTakeawayChecklist(db, params.id, body), {
+      beforeHandle: auth.guard(['kasir', 'owner']),
       params: OrderParams,
       body: 'TakeawayChecklist',
       parse: 'json',
-      response: { 200: 'Order', 404: 'ApiError', 409: 'ApiError' },
+      response: {
+        200: 'Order',
+        401: 'ApiError',
+        403: 'ApiError',
+        404: 'ApiError',
+        409: 'ApiError',
+      },
       detail: { operationId: 'updateTakeawayChecklist', summary: 'Centang bumbu pesanan bungkus' },
     })
 
