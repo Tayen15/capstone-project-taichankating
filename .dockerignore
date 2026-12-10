@@ -12,3 +12,7 @@
 docs
 ds
 **/*.log
+apps/api/test
+deploy
+dist
+.db-backup

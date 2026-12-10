@@ -68,15 +68,23 @@ export function enforceRateLimit(
   }
 }
 
-/** IP klien. `x-forwarded-for` hanya dipercaya kalau API di belakang proxy (TRUST_PROXY=true). */
+/**
+ * IP klien untuk rate limit. Header proxy hanya dipercaya kalau API di belakang proxy
+ * (TRUST_PROXY=true). Urutan: `cf-connecting-ip` (diisi Cloudflare, tidak bisa dipalsukan
+ * lewat Cloudflare) → `x-real-ip` (diisi nginx) → entri pertama `x-forwarded-for`.
+ */
 export function clientIp(
   request: Request,
   server: { requestIP?: (r: Request) => { address: string } | null } | null | undefined,
   trustProxy: boolean,
 ): string {
   if (trustProxy) {
+    for (const name of ['cf-connecting-ip', 'x-real-ip']) {
+      const value = request.headers.get(name)?.trim()
+      if (value && value.length <= 45) return value
+    }
     const forwarded = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-    if (forwarded) return forwarded
+    if (forwarded && forwarded.length <= 45) return forwarded
   }
   return server?.requestIP?.(request)?.address ?? 'unknown'
 }
