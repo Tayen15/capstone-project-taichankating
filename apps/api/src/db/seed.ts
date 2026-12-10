@@ -13,9 +13,10 @@ import type {
   OrderStatus,
   OrderType,
   PaymentMethod,
+  UserRole,
 } from '@taichan/shared'
 import { createDb, type Database } from './client.ts'
-import { menus, orderItems, orders, payments } from './schema.ts'
+import { diningTables, menus, orderItems, orders, payments, users } from './schema.ts'
 
 const DS_DATA = new URL('../../../../ds/data/', import.meta.url)
 
@@ -131,12 +132,51 @@ export async function seedOrders(db: Database) {
   return { orders: orderValues.length, items: itemValues.length, payments: paymentValues.length }
 }
 
+export async function seedUsers(db: Database, password = 'kating123') {
+  const passwordHash = await Bun.password.hash(password, { algorithm: 'bcrypt', cost: 10 })
+  const rows: { username: string; fullName: string; role: UserRole }[] = [
+    { username: 'owner', fullName: 'Owner Taichan Kating', role: 'owner' },
+    { username: 'kasir1', fullName: 'Kasir Satu', role: 'kasir' },
+    { username: 'kasir2', fullName: 'Kasir Dua', role: 'kasir' },
+  ]
+  const inserted = await db
+    .insert(users)
+    .values(rows.map((row) => ({ ...row, passwordHash })))
+    .onConflictDoNothing({ target: users.username })
+    .returning({ username: users.username })
+  return inserted.length
+}
+
+export async function seedTables(db: Database) {
+  const codes = ['M01', 'M02', 'M03', 'M04', 'M05', 'M06', 'M07', 'M08']
+  const inserted = await db
+    .insert(diningTables)
+    .values(
+      codes.map((code) => ({
+        code,
+        qrToken: crypto.randomUUID().replaceAll('-', ''),
+        seats: 4,
+      })),
+    )
+    .onConflictDoNothing({ target: diningTables.code })
+    .returning({ code: diningTables.code, qrToken: diningTables.qrToken })
+  return inserted
+}
+
 if (import.meta.main) {
   const url = process.env.DATABASE_URL
   if (!url) throw new Error('DATABASE_URL wajib diisi')
   const { db, close } = createDb(url)
   const menuCount = await seedMenus(db)
   console.info(`Menu: ${menuCount}`)
+  const userCount = await seedUsers(db, process.env.SEED_USER_PASSWORD ?? 'kating123')
+  console.info(`Users baru: ${userCount}`)
+  const newTables = await seedTables(db)
+  if (newTables.length > 0) {
+    console.info('Meja baru:', newTables.map((t) => `${t.code}=${t.qrToken}`).join(', '))
+  } else {
+    console.info('Meja baru: 0')
+  }
   if (!process.argv.includes('--menus-only')) {
     console.info('Pesanan sintetis:', await seedOrders(db))
   }

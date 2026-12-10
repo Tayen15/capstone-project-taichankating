@@ -1,10 +1,11 @@
 import { Elysia, t } from 'elysia'
 import type { Database } from '../../db/client.ts'
+import type { AuthHelper } from '../../lib/auth.ts'
 import { errorModel } from '../../lib/errors.ts'
 import { MenuListQuery, menuModel } from './model.ts'
 import { createMenu, listMenus, updateMenu } from './service.ts'
 
-export const menusModule = (db: Database) =>
+export const menusModule = (db: Database, auth: AuthHelper) =>
   new Elysia({ name: 'module.menus', prefix: '/menus', detail: { tags: ['Menu'] } })
     .use(errorModel)
     .use(menuModel)
@@ -24,16 +25,30 @@ export const menusModule = (db: Database) =>
         return createMenu(db, body)
       },
       {
+        beforeHandle: auth.guard(['owner']),
         body: 'MenuCreate',
         parse: 'json',
-        response: { 201: 'Menu', 409: 'ApiError', 422: 'ApiError' },
+        response: {
+          201: 'Menu',
+          401: 'ApiError',
+          403: 'ApiError',
+          409: 'ApiError',
+          422: 'ApiError',
+        },
         detail: { operationId: 'createMenu', summary: 'Tambah menu' },
       },
     )
     .patch('/:id', ({ params, body }) => updateMenu(db, params.id, body), {
+      beforeHandle: auth.guard(['owner']),
       params: t.Object({ id: t.String() }),
       body: 'MenuUpdate',
       parse: 'json',
-      response: { 200: 'Menu', 404: 'ApiError', 422: 'ApiError' },
+      response: {
+        200: 'Menu',
+        401: 'ApiError',
+        403: 'ApiError',
+        404: 'ApiError',
+        422: 'ApiError',
+      },
       detail: { operationId: 'updateMenu', summary: 'Ubah harga / nama / status aktif menu' },
     })
