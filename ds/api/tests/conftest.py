@@ -15,17 +15,22 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
+from app.auth import AuthSettings
 from app.db import Database
 from app.main import create_app
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _client(url: str) -> Iterator[TestClient]:
+NO_AUTH = AuthSettings(required=False)
+TEST_SECRET = "test-secret-".ljust(40, "x")
+
+
+def _client(url: str, auth: AuthSettings = NO_AUTH) -> Iterator[TestClient]:
     db = Database(url, max_size=2)
     db.open()
     try:
-        with TestClient(create_app(db)) as c:
+        with TestClient(create_app(db, auth)) as c:
             yield c
     finally:
         db.close()
@@ -66,3 +71,8 @@ def it_url() -> str:
 @pytest.fixture(scope="session")
 def it_client(it_url: str) -> Iterator[TestClient]:
     yield from _client(it_url)
+
+
+@pytest.fixture(scope="session")
+def auth_client(fixture_db_url: str) -> Iterator[TestClient]:
+    yield from _client(fixture_db_url, AuthSettings(required=True, secret=TEST_SECRET))

@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from .auth import AuthSettings
 from .db import Database
 from .errors import install_error_handlers
 from .routes import router, system
@@ -29,6 +30,9 @@ di-refund. Omzet = jumlah nominal pembayaran transaksi. Sama dengan view `v_dail
 
 **Format**: JSON camelCase, uang integer rupiah, persen 0–100 (1 desimal), setiap kode disertai
 label Bahasa Indonesia. Error: `{ "error": { "code", "message", "details"? } }`.
+
+**Login**: semua endpoint `/v1/analytics/*` butuh `Authorization: Bearer <token>` dari
+`POST /v1/auth/login` di API utama (role owner). `/health` dan `/docs` publik.
 
 Panduan lengkap: `ds/api/README.md`.
 """
@@ -53,10 +57,14 @@ def _database_url() -> str:
     return url
 
 
-def create_app(db: Database | None = None) -> FastAPI:
+def create_app(db: Database | None = None, auth: AuthSettings | None = None) -> FastAPI:
+    settings = auth or AuthSettings.from_env()
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         owned = db is None
+        if owned:
+            settings.validate()
         app.state.db = db or Database(_database_url())
         if owned:
             app.state.db.open()
@@ -83,6 +91,7 @@ def create_app(db: Database | None = None) -> FastAPI:
         allow_headers=["*"],
         expose_headers=["Content-Disposition"],
     )
+    app.state.auth = settings
     install_error_handlers(app)
     app.include_router(system)
     app.include_router(router)

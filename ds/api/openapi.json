@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Taichan Kating Analytics",
-    "description": "\nAPI analytics untuk dasbor penjual Taichan Kating. **Hanya membaca** database\n(`taichan_kating`), tidak pernah mengubah data kasir.\n\n**Filter umum** (hampir semua endpoint): `from`, `to` (tanggal bisnis WIB, `YYYY-MM-DD`),\n`source` dan `type` (boleh diulang). Kalau `from`/`to` kosong: 30 hari terakhir yang punya data.\n\n**Definisi angka**: transaksi = pesanan tidak batal yang punya pembayaran lunas dan tidak\ndi-refund. Omzet = jumlah nominal pembayaran transaksi. Sama dengan view `v_daily_sales`.\n\n**Format**: JSON camelCase, uang integer rupiah, persen 0–100 (1 desimal), setiap kode disertai\nlabel Bahasa Indonesia. Error: `{ \"error\": { \"code\", \"message\", \"details\"? } }`.\n\nPanduan lengkap: `ds/api/README.md`.\n",
+    "description": "\nAPI analytics untuk dasbor penjual Taichan Kating. **Hanya membaca** database\n(`taichan_kating`), tidak pernah mengubah data kasir.\n\n**Filter umum** (hampir semua endpoint): `from`, `to` (tanggal bisnis WIB, `YYYY-MM-DD`),\n`source` dan `type` (boleh diulang). Kalau `from`/`to` kosong: 30 hari terakhir yang punya data.\n\n**Definisi angka**: transaksi = pesanan tidak batal yang punya pembayaran lunas dan tidak\ndi-refund. Omzet = jumlah nominal pembayaran transaksi. Sama dengan view `v_daily_sales`.\n\n**Format**: JSON camelCase, uang integer rupiah, persen 0–100 (1 desimal), setiap kode disertai\nlabel Bahasa Indonesia. Error: `{ \"error\": { \"code\", \"message\", \"details\"? } }`.\n\n**Login**: semua endpoint `/v1/analytics/*` butuh `Authorization: Bearer <token>` dari\n`POST /v1/auth/login` di API utama (role owner). `/health` dan `/docs` publik.\n\nPanduan lengkap: `ds/api/README.md`.\n",
     "version": "1.0.0"
   },
   "paths": {
@@ -46,6 +46,26 @@
               }
             }
           },
+          "401": {
+            "description": "`UNAUTHORIZED` — belum login / token tidak berlaku",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN` — bukan owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "422": {
             "description": "`VALIDATION`, `INVALID_RANGE`, `RANGE_TOO_LONG`",
             "content": {
@@ -66,7 +86,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/v1/analytics/today": {
@@ -77,6 +102,11 @@
         "summary": "Kondisi hari ini: omzet, antrean, jam ramai, dibanding minggu lalu",
         "description": "Cocok untuk layar yang dibuka saat warung buka (refresh tiap 30–60 detik). `date` opsional untuk melihat hari lain; default hari ini (WIB).",
         "operationId": "getToday",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "parameters": [
           {
             "name": "date",
@@ -105,6 +135,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Today"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHORIZED` — belum login / token tidak berlaku",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN` — bukan owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -140,6 +190,11 @@
         "summary": "Kartu KPI periode + perbandingan dengan periode sebelumnya",
         "description": "Setiap KPI berisi nilai, nilai periode sebelumnya (panjang sama), persen perubahan, `status` (good/bad/neutral) untuk warna, dan `sparkline` harian.",
         "operationId": "getOverview",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "parameters": [
           {
             "name": "from",
@@ -249,6 +304,26 @@
               }
             }
           },
+          "401": {
+            "description": "`UNAUTHORIZED` — belum login / token tidak berlaku",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN` — bukan owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "422": {
             "description": "`VALIDATION`, `INVALID_RANGE`, `RANGE_TOO_LONG`",
             "content": {
@@ -280,6 +355,11 @@
         "summary": "Insight otomatis dalam kalimat (peringatan, kabar baik, saran)",
         "description": "Dihitung dengan aturan sederhana dari endpoint lain. Urutan: warning, positive, info.",
         "operationId": "getInsights",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "parameters": [
           {
             "name": "from",
@@ -389,6 +469,26 @@
               }
             }
           },
+          "401": {
+            "description": "`UNAUTHORIZED` — belum login / token tidak berlaku",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN` — bukan owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "422": {
             "description": "`VALIDATION`, `INVALID_RANGE`, `RANGE_TOO_LONG`",
             "content": {
@@ -420,6 +520,11 @@
         "summary": "Tren omzet & transaksi per hari / minggu / bulan",
         "description": "Hari tanpa transaksi tetap muncul dengan nilai 0. `partial` = periode terpotong rentang filter. Harian juga berisi rata-rata bergerak 7 hari.",
         "operationId": "getTrend",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "parameters": [
           {
             "name": "granularity",
@@ -544,6 +649,26 @@
               }
             }
           },
+          "401": {
+            "description": "`UNAUTHORIZED` — belum login / token tidak berlaku",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN` — bukan owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "422": {
             "description": "`VALIDATION`, `INVALID_RANGE`, `RANGE_TOO_LONG`",
             "content": {
@@ -575,6 +700,11 @@
         "summary": "Perkiraan omzet beberapa hari setelah `to`",
         "description": "Memakai 8 minggu data sebelum `to`. `from` diabaikan.",
         "operationId": "getForecast",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "parameters": [
           {
             "name": "days",
@@ -696,6 +826,26 @@
               }
             }
           },
+          "401": {
+            "description": "`UNAUTHORIZED` — belum login / token tidak berlaku",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN` — bukan owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "422": {
             "description": "`VALIDATION`, `INVALID_RANGE`, `RANGE_TOO_LONG`",
             "content": {
@@ -727,6 +877,11 @@
         "summary": "Performa semua menu + per kategori",
         "description": "Menu aktif yang tidak terjual tetap muncul (porsi 0). `rank` selalu berdasarkan omzet; `sort` hanya mengubah urutan daftar.",
         "operationId": "getMenus",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "parameters": [
           {
             "name": "sort",
@@ -869,6 +1024,26 @@
               }
             }
           },
+          "401": {
+            "description": "`UNAUTHORIZED` — belum login / token tidak berlaku",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN` — bukan owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "422": {
             "description": "`VALIDATION`, `INVALID_RANGE`, `RANGE_TOO_LONG`",
             "content": {
@@ -900,6 +1075,11 @@
         "summary": "Matriks menu: Andalan, Laris, Potensial, Evaluasi",
         "description": "Pengelompokan menu per kategori berdasarkan popularitas dan omzet per porsi, lengkap dengan saran tindakan.",
         "operationId": "getMenuMatrix",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "parameters": [
           {
             "name": "from",
@@ -1009,6 +1189,26 @@
               }
             }
           },
+          "401": {
+            "description": "`UNAUTHORIZED` — belum login / token tidak berlaku",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN` — bukan owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "422": {
             "description": "`VALIDATION`, `INVALID_RANGE`, `RANGE_TOO_LONG`",
             "content": {
@@ -1040,6 +1240,11 @@
         "summary": "Menu yang sering dibeli bersama (bahan ide paket)",
         "description": "`support` = persen semua transaksi yang memuat keduanya; `confidence` = persen transaksi menu A yang juga memuat B; `lift` > 1 = lebih sering bersama daripada kebetulan.",
         "operationId": "getMenuPairs",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "parameters": [
           {
             "name": "menuId",
@@ -1206,6 +1411,26 @@
               }
             }
           },
+          "401": {
+            "description": "`UNAUTHORIZED` — belum login / token tidak berlaku",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN` — bukan owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "422": {
             "description": "`VALIDATION`, `INVALID_RANGE`, `RANGE_TOO_LONG`",
             "content": {
@@ -1236,6 +1461,11 @@
         ],
         "summary": "Detail satu menu: tren harian, jam & hari laku, kanal, pasangan",
         "operationId": "getMenuDetail",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "parameters": [
           {
             "name": "menu_id",
@@ -1355,6 +1585,26 @@
               }
             }
           },
+          "401": {
+            "description": "`UNAUTHORIZED` — belum login / token tidak berlaku",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN` — bukan owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "422": {
             "description": "`VALIDATION`, `INVALID_RANGE`, `RANGE_TOO_LONG`",
             "content": {
@@ -1395,6 +1645,11 @@
         ],
         "summary": "Isi keranjang: porsi per transaksi, tambahan minuman/karbo, sebaran nilai",
         "operationId": "getBasket",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "parameters": [
           {
             "name": "from",
@@ -1504,6 +1759,26 @@
               }
             }
           },
+          "401": {
+            "description": "`UNAUTHORIZED` — belum login / token tidak berlaku",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN` — bukan owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "422": {
             "description": "`VALIDATION`, `INVALID_RANGE`, `RANGE_TOO_LONG`",
             "content": {
@@ -1535,6 +1810,11 @@
         "summary": "Jam & hari ramai, heatmap hari x jam",
         "description": "Rata-rata per hari dihitung dari hari buka (hari yang punya transaksi).",
         "operationId": "getPeakHours",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "parameters": [
           {
             "name": "from",
@@ -1644,6 +1924,26 @@
               }
             }
           },
+          "401": {
+            "description": "`UNAUTHORIZED` — belum login / token tidak berlaku",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN` — bukan owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "422": {
             "description": "`VALIDATION`, `INVALID_RANGE`, `RANGE_TOO_LONG`",
             "content": {
@@ -1674,6 +1974,11 @@
         ],
         "summary": "Kasir vs WhatsApp vs QR meja, jenis pesanan, tren porsi mingguan",
         "operationId": "getChannels",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "parameters": [
           {
             "name": "from",
@@ -1783,6 +2088,26 @@
               }
             }
           },
+          "401": {
+            "description": "`UNAUTHORIZED` — belum login / token tidak berlaku",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN` — bukan owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "422": {
             "description": "`VALIDATION`, `INVALID_RANGE`, `RANGE_TOO_LONG`",
             "content": {
@@ -1814,6 +2139,11 @@
         "summary": "Pelanggan baru vs kembali, frekuensi, pelanggan teratas",
         "description": "Pembeli dikenali dari nomor WhatsApp atau perangkat QR. Nomor disamarkan.",
         "operationId": "getCustomers",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "parameters": [
           {
             "name": "limit",
@@ -1935,6 +2265,26 @@
               }
             }
           },
+          "401": {
+            "description": "`UNAUTHORIZED` — belum login / token tidak berlaku",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN` — bukan owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "422": {
             "description": "`VALIDATION`, `INVALID_RANGE`, `RANGE_TOO_LONG`",
             "content": {
@@ -1965,6 +2315,11 @@
         ],
         "summary": "Pemakaian QR per meja",
         "operationId": "getTables",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "parameters": [
           {
             "name": "from",
@@ -2074,6 +2429,26 @@
               }
             }
           },
+          "401": {
+            "description": "`UNAUTHORIZED` — belum login / token tidak berlaku",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN` — bukan owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "422": {
             "description": "`VALIDATION`, `INVALID_RANGE`, `RANGE_TOO_LONG`",
             "content": {
@@ -2104,6 +2479,11 @@
         ],
         "summary": "Waktu tunggu per tahap, per jam, per kanal; persen siap tepat waktu",
         "operationId": "getLeadTime",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "parameters": [
           {
             "name": "target",
@@ -2227,6 +2607,26 @@
               }
             }
           },
+          "401": {
+            "description": "`UNAUTHORIZED` — belum login / token tidak berlaku",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN` — bukan owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "422": {
             "description": "`VALIDATION`, `INVALID_RANGE`, `RANGE_TOO_LONG`",
             "content": {
@@ -2257,6 +2657,11 @@
         ],
         "summary": "Pesanan batal: tingkat, alasan, kanal, jam, harian",
         "operationId": "getCancellations",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "parameters": [
           {
             "name": "from",
@@ -2366,6 +2771,26 @@
               }
             }
           },
+          "401": {
+            "description": "`UNAUTHORIZED` — belum login / token tidak berlaku",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN` — bukan owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "422": {
             "description": "`VALIDATION`, `INVALID_RANGE`, `RANGE_TOO_LONG`",
             "content": {
@@ -2396,6 +2821,11 @@
         ],
         "summary": "Metode bayar, keberhasilan payment gateway, refund",
         "operationId": "getPayments",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "parameters": [
           {
             "name": "from",
@@ -2505,6 +2935,26 @@
               }
             }
           },
+          "401": {
+            "description": "`UNAUTHORIZED` — belum login / token tidak berlaku",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN` — bukan owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "422": {
             "description": "`VALIDATION`, `INVALID_RANGE`, `RANGE_TOO_LONG`",
             "content": {
@@ -2536,6 +2986,11 @@
         "summary": "Masalah pembayaran yang belum selesai (dari view v_payment_issues)",
         "description": "Tidak memakai filter tanggal: semua masalah yang masih terbuka.",
         "operationId": "getPaymentIssues",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "parameters": [
           {
             "name": "limit",
@@ -2557,6 +3012,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PaymentIssues"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`UNAUTHORIZED` — belum login / token tidak berlaku",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN` — bukan owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -2592,6 +3067,11 @@
         "summary": "Unduh laporan CSV (Excel / Google Sheets)",
         "description": "`daily` rekap harian, `menus` per menu, `hourly` per jam, `transactions` daftar transaksi. Pakai `delimiter=semicolon` untuk Excel berbahasa Indonesia.",
         "operationId": "exportCsv",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "parameters": [
           {
             "name": "report",
@@ -2724,6 +3204,26 @@
             "description": "File CSV (UTF-8 dengan BOM)",
             "content": {
               "text/csv": {}
+            }
+          },
+          "401": {
+            "description": "`UNAUTHORIZED` — belum login / token tidak berlaku",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`FORBIDDEN` — bukan owner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
             }
           },
           "422": {
@@ -6290,6 +6790,13 @@
           "sources"
         ],
         "title": "WeeklyChannels"
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "description": "Token dari POST /v1/auth/login di API utama (apps/api), role owner",
+        "scheme": "bearer"
       }
     }
   },

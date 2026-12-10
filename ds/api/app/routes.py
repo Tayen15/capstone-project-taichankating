@@ -7,6 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Path, Query, Request
 from fastapi.responses import JSONResponse, Response
 
+from .auth import require_staff
 from .db import Database
 from .filters import Filters, get_db, get_filters
 from .schemas import (
@@ -48,13 +49,18 @@ Db = Annotated[Database, Depends(get_db)]
 F = Annotated[Filters, Depends(get_filters)]
 
 ERRORS: dict[int | str, dict] = {
+    401: {
+        "model": ErrorResponse,
+        "description": "`UNAUTHORIZED` — belum login / token tidak berlaku",
+    },
+    403: {"model": ErrorResponse, "description": "`FORBIDDEN` — bukan owner"},
     422: {"model": ErrorResponse, "description": "`VALIDATION`, `INVALID_RANGE`, `RANGE_TOO_LONG`"},
     503: {"model": ErrorResponse, "description": "`DB_UNAVAILABLE`"},
 }
 NOT_FOUND = {404: {"model": ErrorResponse, "description": "`MENU_NOT_FOUND`"}}
 
 system = APIRouter(tags=["Sistem"])
-router = APIRouter(prefix="/v1/analytics", responses=ERRORS)
+router = APIRouter(prefix="/v1/analytics", responses=ERRORS, dependencies=[Depends(require_staff)])
 
 
 @system.get("/health", response_model=Health, operation_id="getHealth", summary="Cek API & DB")

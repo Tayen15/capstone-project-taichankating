@@ -4,6 +4,7 @@ Layanan backend analytics untuk **dasbor penjual**. Layanan ini membaca database
 
 - Python 3.11+, FastAPI, psycopg 3.
 - 20 endpoint `GET` di `/v1/analytics` + `/health`.
+- **Butuh login owner**: token dari `POST /v1/auth/login` API utama (`Authorization: Bearer <token>`). `/health` dan `/docs` publik.
 - Docs interaktif: `http://localhost:8001/docs` (Swagger) dan `/redoc`. Spesifikasi mesin: [`openapi.json`](./openapi.json).
 - Angka sama persis dengan view SQL `v_daily_sales` dan `v_menu_sales_daily` (dicek test integrasi) dan dengan notebook [`../analisis_penjualan_taichan_kating.ipynb`](../analisis_penjualan_taichan_kating.ipynb).
 
@@ -40,6 +41,9 @@ Buka `http://localhost:8001/docs`. Di Windows, ganti `.venv/bin/` dengan `.venv\
 | Variabel                 | Wajib | Isi                                                                         |
 | ------------------------ | ----- | --------------------------------------------------------------------------- |
 | `DATABASE_URL`           | ya    | `postgresql://user:pass@host:5432/taichan_kating`                           |
+| `AUTH_SECRET`            | ya    | **Sama dengan `AUTH_SECRET` API utama** (untuk memverifikasi token login)   |
+| `AUTH_REQUIRED`          | tidak | `false` hanya untuk dev lokal; ditolak kalau `APP_ENV=production`           |
+| `ANALYTICS_ROLES`        | tidak | Role yang boleh akses, default `owner` (mis. `owner,cashier`)               |
 | `ANALYTICS_DATABASE_URL` | tidak | Kalau diisi, didahulukan daripada `DATABASE_URL`                            |
 | `CORS_ORIGINS`           | tidak | Origin web yang boleh memanggil, dipisah koma. Default `:4321` dan `:5173`  |
 | `DB_PREPARE`             | tidak | `false` untuk pooler Neon/Supabase mode transaction (port 6543)             |
@@ -77,6 +81,19 @@ Rentang maksimal 366 hari. Setiap laporan mengembalikan `range` dan `filters` ya
 
 **Periode sebelumnya** (untuk persen naik/turun) = periode dengan panjang sama tepat sebelum `from`. Contoh: 17–23 Nov dibanding 10–16 Nov.
 
+### Autentikasi
+
+Semua `/v1/analytics/*` memakai token login **API utama**, tidak ada login terpisah:
+
+```bash
+TOKEN=$(curl -s -X POST https://<api>/v1/auth/login -H 'content-type: application/json' \
+  -d '{"username":"owner","password":"…"}' | jq -r .token)
+curl -H "Authorization: Bearer $TOKEN" https://<analytics>/v1/analytics/overview
+```
+
+- Token divalidasi dengan `AUTH_SECRET` yang sama, lalu akun dicek ulang di tabel `users`: nonaktif, ganti password, atau bukan owner → ditolak (401 / 403).
+- Unduhan CSV (`/export/*.csv`) juga butuh header ini: di front-end ambil dengan `fetch` + header lalu simpan sebagai blob (jangan taruh token di URL).
+
 ### Error
 
 Bentuknya sama dengan API utama:
@@ -87,6 +104,8 @@ Bentuknya sama dengan API utama:
 
 | HTTP | `code`            | Kapan                                                             |
 | ---- | ----------------- | ----------------------------------------------------------------- |
+| 401  | `UNAUTHORIZED`    | Belum login, token salah/kedaluwarsa, akun nonaktif               |
+| 403  | `FORBIDDEN`       | Bukan owner (atur `ANALYTICS_ROLES`)                              |
 | 404  | `NOT_FOUND`       | Endpoint tidak ada                                                |
 | 404  | `MENU_NOT_FOUND`  | `menuId` tidak ada                                                |
 | 422  | `VALIDATION`      | Parameter salah format. `details` = `[{ path, message }]`         |
@@ -329,10 +348,14 @@ Masalah pembayaran yang belum selesai, diambil dari view `v_payment_issues`: per
 - `hourly`: transaksi per jam.
 - `transactions`: daftar transaksi lengkap dengan item.
 
-File berupa UTF-8 dengan BOM supaya Excel membaca huruf dengan benar, dan header kolomnya Bahasa Indonesia. Untuk Excel berbahasa Indonesia (pemisah desimal koma), pakai `delimiter=semicolon`. Contoh tombol unduh:
+File berupa UTF-8 dengan BOM supaya Excel membaca huruf dengan benar, dan header kolomnya Bahasa Indonesia. Untuk Excel berbahasa Indonesia (pemisah desimal koma), pakai `delimiter=semicolon`. Contoh unduh dari front-end (token di header, bukan di URL):
 
-```html
-<a href="http://localhost:8001/v1/analytics/export/daily.csv?from=2026-11-01&to=2026-11-23">Unduh rekap harian</a>
+```ts
+const res = await fetch(`${ANALYTICS_URL}/v1/analytics/export/daily.csv?from=2026-11-01&to=2026-11-23`, {
+  headers: { authorization: `Bearer ${token}` },
+})
+const url = URL.createObjectURL(await res.blob())
+Object.assign(document.createElement('a'), { href: url, download: 'rekap-harian.csv' }).click()
 ```
 
 ## Rancangan dasbor

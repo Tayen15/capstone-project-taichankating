@@ -1,0 +1,42 @@
+# Taichan Kating Analytics (ds/api) — staging (server asqara).
+# Jalankan dari folder ini setelah image dimuat:  ./deploy.sh
+# Publik lewat Cloudflare Tunnel → nginx → 127.0.0.1:${HOST_PORT}. Read-only ke database.
+name: taichan-analytics-staging
+
+services:
+  analytics:
+    image: taichan-analytics:${IMAGE_TAG:?isi IMAGE_TAG (deploy.sh mengisinya dari file image)}
+    container_name: taichan-analytics-staging
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      APP_ENV: production
+      PORT: '8001'
+    ports:
+      - '127.0.0.1:${HOST_PORT:-3101}:8001'
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 384m
+    pids_limit: 128
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'python',
+          '-c',
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health')",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
