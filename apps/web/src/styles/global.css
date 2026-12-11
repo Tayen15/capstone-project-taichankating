@@ -124,12 +124,55 @@
   }
   body {
     @apply bg-background text-foreground font-sans antialiased;
+    /* Tekstur latar: dua wash hangat + grid titik. Tanpa aset gambar. */
+    background-image:
+      radial-gradient(60rem 32rem at 12% -12%, color-mix(in srgb, var(--primary) 7%, transparent), transparent 70%),
+      radial-gradient(48rem 26rem at 88% -6%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%),
+      radial-gradient(color-mix(in srgb, var(--foreground) 12%, transparent) 1px, transparent 1px);
+    background-size:
+      auto,
+      auto,
+      22px 22px;
+    background-attachment: fixed;
+    background-position:
+      center,
+      center,
+      0 0;
   }
   h1,
   h2,
   h3 {
     @apply font-display tracking-tight;
   }
+}
+
+/*
+ * Interaksi halus global. Sengaja di luar @layer: utilitas Tailwind (mis. shadow-xs
+ * di Card) ada di layer utilities yang selalu menang atas base, jadi aturan hover
+ * kartu harus unlayered supaya box-shadow-nya benar-benar berlaku.
+ */
+@media (hover: hover) {
+  [data-slot='card'] {
+    transition:
+      box-shadow 0.2s ease,
+      border-color 0.2s ease;
+  }
+  [data-slot='card']:hover {
+    border-color: color-mix(in srgb, var(--primary) 24%, var(--border));
+    box-shadow: 0 10px 24px -18px color-mix(in srgb, var(--foreground) 55%, transparent);
+  }
+  [data-slot='table-row'] {
+    transition:
+      background-color 0.15s ease,
+      box-shadow 0.15s ease;
+  }
+  [data-slot='table-row']:hover {
+    box-shadow: inset 3px 0 0 var(--primary);
+  }
+}
+
+[data-slot='button']:not(:disabled):active {
+  transform: translateY(1px);
 }
 
 @utility no-scrollbar {
