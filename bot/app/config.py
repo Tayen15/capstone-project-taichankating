@@ -13,6 +13,10 @@ class Settings:
     ai_url: str = field(default_factory=lambda: _env("AI_URL", "http://localhost:8000"))
     api_url: str = field(default_factory=lambda: _env("API_URL", "http://localhost:3000"))
     backend_mode: str = field(default_factory=lambda: _env("BACKEND_MODE", "mock"))
+    # Sama dengan SERVICE_API_KEY di API (header x-api-key). Minta ke Irfan, jangan di-commit.
+    service_api_key: str = field(default_factory=lambda: _env("SERVICE_API_KEY"))
+    # Catat pesan masuk/keluar ke POST /v1/wa/messages (hanya mode http).
+    wa_log_enabled: bool = field(default_factory=lambda: _env("WA_LOG", "1") != "0")
     web_url: str = field(default_factory=lambda: _env("WEB_URL", "http://localhost:4321"))
     http_timeout_s: float = field(default_factory=lambda: float(_env("HTTP_TIMEOUT_S", "10")))
     # Harus > GEMINI_TIMEOUT_S di ai/ (8 dtk) + waktu intent, supaya cadangan aturan sempat jalan.

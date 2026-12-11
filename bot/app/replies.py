@@ -57,6 +57,8 @@ DRAFT_EXPIRED = (
     "Kirim ulang pesanannya ya kak."
 )
 
+MENU_HINT = "Ketik _menu_ untuk lihat menu yang tersedia, lalu kirim ulang pesanannya ya."
+
 NON_TEXT = "Maaf kak, untuk sekarang aku hanya bisa membaca pesan teks ya."
 
 CANCELLED = "Oke kak, pesanan dibatalkan. Kalau mau pesan lagi tinggal ketik menunya ya."

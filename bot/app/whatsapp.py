@@ -88,7 +88,8 @@ class WhatsAppSender:
         self._headers = {"Authorization": f"Bearer {token}"}
         self._http = client or httpx.Client(timeout=10)
 
-    def send_text(self, to: str, body: str) -> None:
+    def send_text(self, to: str, body: str) -> str | None:
+        """Kirim teks; kembalikan id pesan dari Meta (wamid.*) untuk log, atau None kalau gagal."""
         payload = {
             "messaging_product": "whatsapp",
             "recipient_type": "individual",
@@ -101,22 +102,34 @@ class WhatsAppSender:
             # Error umum nomor uji: 131030 (nomor penerima belum didaftarkan di dashboard),
             # 190 (token kedaluwarsa, token sementara hanya 24 jam).
             log.error("Kirim WhatsApp gagal %s: %s", res.status_code, res.text[:300])
+            return None
+        try:
+            return res.json()["messages"][0]["id"]
+        except (ValueError, KeyError, IndexError, TypeError):
+            return None
 
 
 def handle_payload(
     payload: dict,
     handle: Callable[[IncomingMessage], list[str]],
-    send: Callable[[str, str], None],
+    send: Callable[[str, str], str | None],
     dedupe: Dedupe,
+    after: Callable[[IncomingMessage, list[str], list[str | None]], None] | None = None,
 ) -> None:
     for msg in parse_messages(payload):
         if dedupe.seen(msg.message_id):
             continue
         try:
-            for reply in handle(msg):
-                send(msg.wa_id, reply)
+            replies = handle(msg)
+            sent_ids = [send(msg.wa_id, reply) for reply in replies]
         except Exception:  # satu pesan gagal tidak boleh menghentikan yang lain
             log.exception("Gagal memproses pesan %s", msg.message_id)
+            continue
+        if after is not None:
+            try:
+                after(msg, replies, sent_ids)
+            except Exception:  # log tidak boleh mengganggu balasan
+                log.exception("Gagal mencatat log pesan %s", msg.message_id)
 
 
 def loads(body: bytes) -> dict:

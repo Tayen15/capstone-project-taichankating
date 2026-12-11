@@ -31,6 +31,10 @@ NUMBER_WORDS: dict[str, int] = {
 EXTRA_ALIASES: dict[str, list[str]] = {
     "teh manis/tawar": ["es teh manis", "teh manis", "es teh", "teh tawar", "teh"],
     "extra mozzarella": ["extra mozzarella", "mozzarella", "mozarella", "keju mozzarella", "keju"],
+    # Nama menu API v2 (seed apps/api/seed/01_master.sql)
+    "teh manis": ["es teh manis", "teh manis", "es teh", "teh"],
+    "teh tawar": ["es teh tawar", "teh tawar"],
+    "extra mozarella": ["extra mozarella", "extra mozzarella", "mozzarella", "mozarella", "keju"],
     "air mineral": ["air mineral", "mineral", "aqua"],
     "jeruk": ["es jeruk", "jeruk hangat", "jeruk"],
     "cappucino": ["cappucino", "cappuccino", "kapucino"],

@@ -1,12 +1,22 @@
-"""Klien API utama (`/v1`, kontrak: docs/api-contract.md). Bot tidak menulis ke DB langsung.
+"""Klien API utama v2 (`/v1`, kontrak: docs/api-contract.md#bot-whatsapp--telegram-t35).
 
-- `HttpBackend`: API sungguhan (Elysia) — dipakai saat integrasi T35 dengan Irfan.
-- `MockBackend`: tiruan di memori dengan menu dari `ds/data/menus.csv`, supaya bot bisa
-  dicoba tanpa API/DB. Bentuk data mengikuti `Menu`, `Order`, `QueueTicket` di openapi.json.
+Bot tidak menulis ke DB langsung. Lapisan ini menerjemahkan antara bentuk API v2 dan bentuk
+yang dipakai percakapan + layanan AI (`ai/` masih memakai nilai lama: `bungkus`, kategori `sate`):
+
+- `HttpBackend`: API sungguhan. Header `x-api-key: SERVICE_API_KEY`, `Idempotency-Key` per draf.
+- `MockBackend`: tiruan di memori (menu dari seed), supaya bot bisa dicoba tanpa API/DB.
+
+Bentuk internal yang dikembalikan kedua backend:
+- menu:   {id, name, category: sate|minuman|pelengkap|add_on, price: int}
+- order:  {id, queueNumber, totalPrice}
+- ticket: {id, queueNumber, status: queued|processing|ready|completed|cancelled|awaiting_payment,
+           ordersAhead: int|None}
 """
 
 from __future__ import annotations
 
+import logging
+import re
 import time
 import uuid
 from dataclasses import dataclass
@@ -15,21 +25,95 @@ from typing import Any, Protocol
 
 import httpx
 
+log = logging.getLogger(__name__)
 WIB = timedelta(hours=7)
+
+# Kategori API v2 (nama di tabel menu_categories) -> kategori layanan AI.
+CATEGORY_TO_AI = {
+    "taichan": "sate",
+    "sate": "sate",
+    "minuman": "minuman",
+    "karbo": "pelengkap",
+    "pelengkap": "pelengkap",
+    "tambahan": "add_on",
+    "add_on": "add_on",
+}
+# Jenis pesanan dari layanan AI -> API v2.
+TYPE_TO_API = {"makan_di_tempat": "dine_in", "bungkus": "takeaway", "pickup_gojek": "gojek_pickup"}
+SPICE_NOTE = {
+    "tidak_pedas": "tidak pedas",
+    "sedang": "pedas sedang",
+    "pedas": "pedas",
+    "extra_pedas": "extra pedas",
+}
+# Intent model tim -> enum log WA di API.
+INTENT_TO_API = {
+    "pesan": "place_order",
+    "tanya_menu": "ask_menu",
+    "tanya_harga": "ask_menu",
+    "cek_antrean": "check_queue",
+}
+WA_PHONE = re.compile(r"^62[0-9]{8,13}$")
+# Error yang layak dicoba ulang dengan Idempotency-Key yang sama (pesanan mungkin belum tercatat).
+TRANSIENT_CODES = {"API_UNREACHABLE", "RETRY", "TIMEOUT", "RATE_LIMITED", "INTERNAL"}
 
 
 class BackendError(Exception):
-    """Error dari API utama. `code` sama dengan kontrak (`MENU_UNAVAILABLE`, dst.)."""
+    """Error dari API utama. `code`/`message` sama dengan kontrak; `message` siap ditampilkan."""
 
     def __init__(self, status: int, code: str, message: str, details: Any = None):
         super().__init__(message)
         self.status, self.code, self.message, self.details = status, code, message, details
 
+    @property
+    def transient(self) -> bool:
+        return self.status >= 500 or self.code in TRANSIENT_CODES
+
 
 class Backend(Protocol):
     def list_menus(self) -> list[dict]: ...
-    def create_order(self, payload: dict) -> dict: ...
+    def create_order(
+        self, draft: dict, *, customer_name: str, customer_wa: str | None, idempotency_key: str
+    ) -> dict: ...
     def get_queue_ticket(self, order_id: str) -> dict: ...
+    def log_message(self, entry: dict) -> None: ...
+
+
+def item_note(item: dict) -> str | None:
+    """Level pedas & sambal dipisah tidak punya kolom di API v2, jadi masuk catatan item."""
+    parts = []
+    if item.get("spiceLevel"):
+        parts.append(SPICE_NOTE.get(item["spiceLevel"], item["spiceLevel"]))
+    if item.get("sambalDipisah"):
+        parts.append("sambal dipisah")
+    if item.get("note"):
+        parts.append(str(item["note"]))
+    return ", ".join(parts)[:100] or None
+
+
+def build_order_body(draft: dict, customer_name: str, customer_wa: str | None) -> dict:
+    """Draf dari layanan AI -> body `POST /v1/orders` (OrderCreate v2)."""
+    items = []
+    for it in draft["items"]:
+        body = {"menuId": it["menuId"], "quantity": max(1, min(int(it["quantity"]), 99))}
+        if note := item_note(it):
+            body["note"] = note
+        items.append(body)
+    order = {
+        "customerName": (customer_name.strip() or "Pembeli WA")[:50],
+        "source": "whatsapp",
+        "type": TYPE_TO_API.get(draft.get("type", ""), "dine_in"),
+        "items": items,
+    }
+    if customer_wa:
+        order["customerWa"] = customer_wa
+    if draft.get("note"):
+        order["notes"] = str(draft["note"])[:200]
+    return order
+
+
+def _int(v: Any) -> int:
+    return int(v) if v is not None else 0
 
 
 @dataclass
@@ -41,8 +125,19 @@ class _Cache:
 class HttpBackend:
     MENU_TTL_S = 300  # kontrak: cache menu ±5 menit
 
-    def __init__(self, base_url: str, timeout_s: float = 10, client: httpx.Client | None = None):
-        self._http = client or httpx.Client(base_url=base_url.rstrip("/"), timeout=timeout_s)
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        timeout_s: float = 10,
+        client: httpx.Client | None = None,
+    ):
+        headers = {"x-api-key": api_key} if api_key else {}
+        self._http = client or httpx.Client(
+            base_url=base_url.rstrip("/"), timeout=timeout_s, headers=headers
+        )
+        if client is not None and api_key:
+            self._http.headers.update(headers)
         self._menus = _Cache()
 
     def _req(self, method: str, path: str, **kw) -> Any:
@@ -66,17 +161,60 @@ class HttpBackend:
     def list_menus(self) -> list[dict]:
         now = time.monotonic()
         if self._menus.value is None or now - self._menus.at > self.MENU_TTL_S:
-            self._menus = _Cache(self._req("GET", "/v1/menus"), now)
+            data = self._req("GET", "/v1/menus").get("data", [])
+            menus = []
+            for m in data:
+                if not m.get("active", True):
+                    continue
+                cat = CATEGORY_TO_AI.get(str(m.get("category", "")).strip().lower())
+                if cat is None:
+                    log.warning(
+                        "Kategori menu tidak dikenal, dianggap add_on: %s", m.get("category")
+                    )
+                    cat = "add_on"
+                menus.append(
+                    {"id": m["id"], "name": m["name"], "category": cat, "price": _int(m["price"])}
+                )
+            self._menus = _Cache(menus, now)
         return self._menus.value or []
 
-    def create_order(self, payload: dict) -> dict:
-        return self._req("POST", "/v1/orders", json=payload)
+    def create_order(
+        self, draft: dict, *, customer_name: str, customer_wa: str | None, idempotency_key: str
+    ) -> dict:
+        if not customer_wa or not WA_PHONE.match(customer_wa):
+            raise BackendError(
+                422,
+                "WHATSAPP_REQUIRED",
+                "Pemesanan lewat chat ini belum bisa dicatat. Silakan pesan lewat WhatsApp "
+                "nomor Indonesia (62...) atau langsung di kasir ya kak.",
+            )
+        order = self._req(
+            "POST",
+            "/v1/orders",
+            json=build_order_body(draft, customer_name, customer_wa),
+            headers={"idempotency-key": idempotency_key},
+        )
+        return {
+            "id": order["id"],
+            "queueNumber": order.get("queueNumber"),
+            "totalPrice": _int(order.get("totalAmount")),
+        }
 
     def get_queue_ticket(self, order_id: str) -> dict:
-        return self._req("GET", f"/v1/queue/{order_id}")
+        t = self._req("GET", f"/v1/queue/orders/{order_id}")
+        ahead = t.get("ordersAhead")
+        return {
+            "id": t["id"],
+            "queueNumber": t.get("queueNumber"),
+            "status": t["status"],
+            "ordersAhead": None if ahead is None else _int(ahead),
+        }
+
+    def log_message(self, entry: dict) -> None:
+        self._req("POST", "/v1/wa/messages", json=entry)
 
 
-# Salinan ds/data/menus.csv (data menu dari IG @taichankating) untuk mode mock.
+# Salinan apps/api/seed/01_master.sql (menu & harga dari IG @taichankating) untuk mode mock.
 MOCK_MENUS: list[dict] = [
     {"id": "M01", "name": "Taichan Original", "category": "sate", "price": 20000},
     {"id": "M02", "name": "Taichan Kulit", "category": "sate", "price": 20000},
@@ -84,66 +222,54 @@ MOCK_MENUS: list[dict] = [
     {"id": "M04", "name": "Taichan Crispy", "category": "sate", "price": 23000},
     {"id": "M05", "name": "Taichan Telur Gulung", "category": "sate", "price": 23000},
     {"id": "M06", "name": "Air Mineral", "category": "minuman", "price": 4000},
-    {"id": "M07", "name": "Teh Manis/Tawar", "category": "minuman", "price": 5000},
+    {"id": "M07", "name": "Teh Manis", "category": "minuman", "price": 5000},
+    {"id": "M14", "name": "Teh Tawar", "category": "minuman", "price": 5000},
     {"id": "M08", "name": "Cappucino", "category": "minuman", "price": 7000},
     {"id": "M09", "name": "Jeruk", "category": "minuman", "price": 7000},
     {"id": "M10", "name": "Nasi", "category": "pelengkap", "price": 4000},
     {"id": "M11", "name": "Lontong", "category": "pelengkap", "price": 4000},
     {"id": "M12", "name": "Mie", "category": "pelengkap", "price": 4000},
-    {"id": "M13", "name": "Extra Mozzarella", "category": "add_on", "price": 3000},
+    {"id": "M13", "name": "Extra Mozarella", "category": "add_on", "price": 3000},
 ]
 
 
 class MockBackend:
-    """Tiruan API utama di memori. Nomor antrean mulai dari 1 tiap tanggal WIB."""
+    """Tiruan API v2 di memori: nomor antrean per tanggal WIB, Idempotency-Key, log WA."""
 
     def __init__(self, menus: list[dict] | None = None):
-        self.menus = [m | {"isActive": True} for m in (menus or MOCK_MENUS)]
+        self.menus = [dict(m) for m in (menus or MOCK_MENUS)]
         self.orders: dict[str, dict] = {}
+        self.by_key: dict[str, str] = {}
+        self.wa_log: list[dict] = []
 
     def list_menus(self) -> list[dict]:
         return self.menus
 
-    def create_order(self, payload: dict) -> dict:
+    def create_order(
+        self, draft: dict, *, customer_name: str, customer_wa: str | None, idempotency_key: str
+    ) -> dict:
+        if idempotency_key in self.by_key:
+            o = self.orders[self.by_key[idempotency_key]]
+            return {"id": o["id"], "queueNumber": o["queueNumber"], "totalPrice": o["totalPrice"]}
+        body = build_order_body(draft, customer_name, customer_wa)
         by_id = {m["id"]: m for m in self.menus}
-        missing = [i["menuId"] for i in payload["items"] if i["menuId"] not in by_id]
+        missing = [i["menuId"] for i in body["items"] if i["menuId"] not in by_id]
         if missing:
-            raise BackendError(422, "MENU_UNAVAILABLE", "Menu tidak tersedia", {"menuIds": missing})
+            raise BackendError(422, "INVALID_INPUT", f"Menu tidak ditemukan: {', '.join(missing)}")
         now = datetime.now(UTC)
         business_date = (now + WIB).date().isoformat()
         queue = 1 + sum(1 for o in self.orders.values() if o["businessDate"] == business_date)
-        items = []
-        for i in payload["items"]:
-            menu = by_id[i["menuId"]]
-            items.append(
-                {
-                    "menuId": menu["id"],
-                    "menuName": menu["name"],
-                    "quantity": i["quantity"],
-                    "price": menu["price"],
-                    "subtotal": menu["price"] * i["quantity"],
-                    "spiceLevel": i.get("spiceLevel"),
-                    "sambalDipisah": bool(i.get("sambalDipisah")),
-                    "note": i.get("note"),
-                }
-            )
         order = {
             "id": str(uuid.uuid4()),
-            "code": f"TK-{business_date.replace('-', '')}-{queue:03d}",
             "businessDate": business_date,
             "queueNumber": queue,
-            "customerName": payload.get("customerName"),
-            "source": payload.get("source", "kasir"),
-            "type": payload["type"],
-            "status": "antre",
-            "paymentStatus": "belum_bayar",
-            "totalPrice": sum(i["subtotal"] for i in items),
-            "note": payload.get("note"),
-            "items": items,
-            "createdAt": now.isoformat(),
+            "status": "queued",
+            "body": body,
+            "totalPrice": sum(by_id[i["menuId"]]["price"] * i["quantity"] for i in body["items"]),
         }
         self.orders[order["id"]] = order
-        return order
+        self.by_key[idempotency_key] = order["id"]
+        return {"id": order["id"], "queueNumber": queue, "totalPrice": order["totalPrice"]}
 
     def get_queue_ticket(self, order_id: str) -> dict:
         order = self.orders.get(order_id)
@@ -153,14 +279,24 @@ class MockBackend:
             1
             for o in self.orders.values()
             if o["businessDate"] == order["businessDate"]
-            and o["status"] in ("antre", "diproses")
+            and o["status"] in ("queued", "processing")
             and o["queueNumber"] < order["queueNumber"]
         )
+        active = order["status"] in ("queued", "processing")
         return {
-            k: order[k]
-            for k in ("id", "code", "queueNumber", "status", "paymentStatus", "totalPrice", "type")
-        } | {"ordersAhead": ahead}
+            "id": order["id"],
+            "queueNumber": order["queueNumber"],
+            "status": order["status"],
+            "ordersAhead": ahead if active else None,
+        }
+
+    def log_message(self, entry: dict) -> None:
+        self.wa_log.append(entry)
 
 
-def build_backend(mode: str, api_url: str, timeout_s: float) -> Backend:
-    return HttpBackend(api_url, timeout_s) if mode == "http" else MockBackend()
+def build_backend(mode: str, api_url: str, api_key: str, timeout_s: float) -> Backend:
+    if mode == "http":
+        if not api_key:
+            log.error("BACKEND_MODE=http tapi API_KEY kosong: POST /v1/orders akan ditolak (401)")
+        return HttpBackend(api_url, api_key, timeout_s)
+    return MockBackend()

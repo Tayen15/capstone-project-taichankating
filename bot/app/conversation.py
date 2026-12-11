@@ -60,12 +60,14 @@ NO = {
     "batalkan",
 }
 INFO_INTENTS = {"tanya_menu", "tanya_harga"}
+# Status pesanan API v2 (diturunkan dari kolom tahapan).
 STATUS_TEXT = {
-    "antre": "masih antre",
-    "diproses": "sedang dibakar 🔥",
-    "siap": "SUDAH SIAP ✅",
-    "selesai": "sudah selesai",
-    "dibatalkan": "dibatalkan",
+    "awaiting_payment": "menunggu pembayaran",
+    "queued": "masih antre",
+    "processing": "sedang dibakar 🔥",
+    "ready": "SUDAH SIAP ✅",
+    "completed": "sudah selesai",
+    "cancelled": "dibatalkan",
 }
 
 
@@ -75,6 +77,11 @@ class ChatState:
     pending_at: float = 0.0  # time.monotonic() saat draf dibuat
     draft_id: str | None = None  # calon idempotency key untuk POST /v1/orders (T35)
     last_order_id: str | None = None
+    # Info pesan terakhir untuk log WA (POST /v1/wa/messages).
+    last_intent: str | None = None
+    last_confidence: float | None = None
+    last_created_order_id: str | None = None
+    customer_wa: str | None = None  # nomor WA pengirim (62...), wajib untuk POST /v1/orders
     # Satu pesan per chat diproses berurutan: "ya" dua kali cepat tidak membuat pesanan dobel.
     lock: threading.Lock = field(default_factory=threading.Lock)
 
@@ -102,9 +109,18 @@ class Conversation:
             return self._states.setdefault(chat_key, ChatState())
 
     # ---- entry point -------------------------------------------------------------------
-    def handle(self, chat_key: str, source: str, text: str, customer_label: str) -> list[str]:
+    def handle(
+        self,
+        chat_key: str,
+        source: str,
+        text: str,
+        customer_label: str,
+        customer_wa: str | None = None,
+    ) -> list[str]:
         st = self.state(chat_key)
         with st.lock:
+            st.last_intent = st.last_confidence = st.last_created_order_id = None
+            st.customer_wa = customer_wa
             return self._handle(st, source, text, customer_label)
 
     def _handle(self, st: ChatState, source: str, text: str, customer_label: str) -> list[str]:
@@ -140,6 +156,9 @@ class Conversation:
         except AIError as exc:
             log.warning("Intent gagal, langsung coba ekstraksi: %s", exc)
             intent = {"intent": "pesan", "outOfScope": False}
+        else:
+            st.last_intent = intent.get("intent")
+            st.last_confidence = intent.get("confidence")
 
         if intent.get("outOfScope") or intent.get("intent") == "di_luar_konteks":
             return [R.OUT_OF_SCOPE]
@@ -156,7 +175,7 @@ class Conversation:
 
     # ---- langkah-langkah ----------------------------------------------------------------
     def _menus(self) -> list[dict]:
-        return [m for m in self.backend.list_menus() if m.get("isActive", True)]
+        return list(self.backend.list_menus())
 
     def _menu_text(self) -> str:
         try:
@@ -173,12 +192,11 @@ class Conversation:
             log.warning("Gagal ambil tiket antrean: %s", exc)
             return "Maaf kak, status antrean belum bisa dicek sekarang. Coba lagi sebentar ya."
         status = STATUS_TEXT.get(t["status"], t["status"])
-        ahead = (
-            f"\nAda {t['ordersAhead']} pesanan di depan kakak." if t["status"] == "antre" else ""
-        )
+        ahead = ""
+        if t["status"] == "queued" and t.get("ordersAhead") is not None:
+            ahead = f"\nAda {t['ordersAhead']} pesanan di depan kakak."
         return (
-            f"Pesanan *#{t['queueNumber']}* ({t['code']}) {status}.{ahead}\n"
-            f"Pantau: {self._ticket_url(t['id'])}"
+            f"Pesanan *#{t['queueNumber']}* {status}.{ahead}\nPantau: {self._ticket_url(t['id'])}"
         )
 
     def _extract(self, st: ChatState, text: str) -> list[str]:
@@ -209,32 +227,29 @@ class Conversation:
 
     def _confirm(self, st: ChatState, source: str, customer_label: str) -> list[str]:
         draft = st.pending or {}
-        payload = {
-            "source": source,
-            "type": draft["type"],
-            "customerName": (draft.get("customerName") or customer_label)[:60],
-            "items": [{k: v for k, v in item.items() if v is not None} for item in draft["items"]],
-        }
-        if draft.get("note"):
-            payload["note"] = draft["note"]
-        # TODO(T35): kirim st.draft_id sebagai idempotency key kalau API sudah mendukung, supaya
-        # "YA" ulang setelah timeout (padahal API sudah menyimpan) tidak membuat pesanan baru.
         try:
-            order = self.backend.create_order(payload)
+            # draft_id tetap sama selama draf belum selesai, jadi "YA" ulang setelah timeout
+            # mengembalikan pesanan yang sama (Idempotency-Key), bukan pesanan baru.
+            order = self.backend.create_order(
+                draft,
+                customer_name=draft.get("customerName") or customer_label,
+                customer_wa=st.customer_wa,
+                idempotency_key=st.draft_id or str(uuid.uuid4()),
+            )
         except BackendError as exc:
-            if exc.code == "MENU_UNAVAILABLE":
-                st.clear_pending()
-                ids = ", ".join((exc.details or {}).get("menuIds", []))
-                msg = f"Maaf kak, menu {ids} sedang tidak tersedia. Silakan pilih menu lain ya."
-                return [msg + "\n\n" + self._menu_text()]
             log.error("Gagal membuat pesanan: %s %s", exc.code, exc.message)
-            return [R.API_DOWN]
+            if exc.transient:
+                return [R.API_DOWN]
+            # Ditolak aturan bisnis (menu tidak ada/stok habis/validasi): pesan API sudah
+            # Bahasa Indonesia dan siap ditampilkan. Draf dibuang supaya pembeli pesan ulang.
+            st.clear_pending()
+            return [f"Maaf kak, pesanan belum bisa dibuat: {exc.message}\n\n" + R.MENU_HINT]
 
         st.clear_pending()
-        st.last_order_id = order["id"]
+        st.last_order_id = st.last_created_order_id = order["id"]
         lines = [
             "Pesanan diterima! 🎉",
-            f"Nomor antrean: *#{order['queueNumber']}* ({order['code']})",
+            f"Nomor antrean: *#{order['queueNumber']}*",
             f"Total: *{R.rupiah(order['totalPrice'])}*",
             f"Pantau antrean: {self._ticket_url(order['id'])}",
         ]
