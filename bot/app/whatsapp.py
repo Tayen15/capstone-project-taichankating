@@ -1,0 +1,127 @@
+"""Kanal WhatsApp Cloud API: verifikasi webhook, terima pesan, kirim balasan.
+
+Dokumentasi Meta: developers.facebook.com/documentation/business-messaging/whatsapp
+- GET  /webhook/whatsapp  verifikasi (hub.mode, hub.verify_token, hub.challenge)
+- POST /webhook/whatsapp  notifikasi pesan; tanda tangan `X-Hub-Signature-256` dicek dengan
+                          App Secret. Balas 200 secepatnya, proses di background (Meta mengirim
+                          ulang kalau lambat, jadi id pesan di-dedupe).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import logging
+from collections import OrderedDict
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import httpx
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class IncomingMessage:
+    message_id: str
+    wa_id: str  # nomor pengirim (format internasional tanpa +)
+    text: str | None  # None untuk pesan non-teks (gambar, stiker, lokasi, ...)
+
+
+def verify_signature(app_secret: str, body: bytes, header: str | None) -> bool:
+    if not header or not header.startswith("sha256="):
+        return False
+    expected = hmac.new(app_secret.encode(), body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, header.removeprefix("sha256="))
+
+
+def parse_messages(payload: dict) -> list[IncomingMessage]:
+    """Ambil pesan dari payload webhook. Notifikasi status (sent/read) diabaikan."""
+    out: list[IncomingMessage] = []
+    for entry in payload.get("entry", []):
+        for change in entry.get("changes", []):
+            value = change.get("value", {})
+            for msg in value.get("messages", []) or []:
+                kind = msg.get("type")
+                text = None
+                if kind == "text":
+                    text = msg.get("text", {}).get("body")
+                elif kind == "interactive":
+                    inter = msg.get("interactive", {})
+                    reply = inter.get("button_reply") or inter.get("list_reply") or {}
+                    text = reply.get("title") or reply.get("id")
+                elif kind == "button":
+                    text = msg.get("button", {}).get("text")
+                out.append(IncomingMessage(msg.get("id", ""), msg.get("from", ""), text))
+    return out
+
+
+def customer_label(wa_id: str) -> str:
+    """Nama di daftar antrean tanpa menyimpan nomor lengkap / nama profil (data pribadi)."""
+    return f"WA ••{wa_id[-4:]}" if wa_id else "WA"
+
+
+class Dedupe:
+    def __init__(self, size: int = 1000):
+        self._seen: OrderedDict[str, None] = OrderedDict()
+        self._size = size
+
+    def seen(self, key: str) -> bool:
+        if key in self._seen:
+            return True
+        self._seen[key] = None
+        if len(self._seen) > self._size:
+            self._seen.popitem(last=False)
+        return False
+
+
+class WhatsAppSender:
+    def __init__(
+        self,
+        token: str,
+        phone_number_id: str,
+        version: str = "v27.0",
+        client: httpx.Client | None = None,
+    ):
+        self._url = f"https://graph.facebook.com/{version}/{phone_number_id}/messages"
+        self._headers = {"Authorization": f"Bearer {token}"}
+        self._http = client or httpx.Client(timeout=10)
+
+    def send_text(self, to: str, body: str) -> None:
+        payload = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": to,
+            "type": "text",
+            "text": {"preview_url": False, "body": body[:4096]},
+        }
+        res = self._http.post(self._url, headers=self._headers, json=payload)
+        if res.status_code >= 400:
+            # Error umum nomor uji: 131030 (nomor penerima belum didaftarkan di dashboard),
+            # 190 (token kedaluwarsa, token sementara hanya 24 jam).
+            log.error("Kirim WhatsApp gagal %s: %s", res.status_code, res.text[:300])
+
+
+def handle_payload(
+    payload: dict,
+    handle: Callable[[IncomingMessage], list[str]],
+    send: Callable[[str, str], None],
+    dedupe: Dedupe,
+) -> None:
+    for msg in parse_messages(payload):
+        if dedupe.seen(msg.message_id):
+            continue
+        try:
+            for reply in handle(msg):
+                send(msg.wa_id, reply)
+        except Exception:  # satu pesan gagal tidak boleh menghentikan yang lain
+            log.exception("Gagal memproses pesan %s", msg.message_id)
+
+
+def loads(body: bytes) -> dict:
+    try:
+        data = json.loads(body or b"{}")
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}

@@ -182,13 +182,13 @@ Menunggu bayar dan batal ditampilkan terpisah (`awaitingPaymentOrders`, `cancell
 
 ## Bot WhatsApp / Telegram (T35)
 
-Bot adalah klien biasa dari API ini dengan `x-api-key`. Bot **tidak** menulis ke database langsung.
+Bot adalah klien biasa dari API ini dengan `x-api-key`. Bot **tidak** menulis ke database langsung. Kode: [`bot/`](../bot/README.md).
 
 ```text
-chat pembeli ─► bot ─► layanan AI (/v1/intent, /v1/extract-order)
-                  │
-                  └──► API: GET /v1/menus, POST /v1/orders (source=whatsapp), GET /v1/queue/orders/{id},
-                            POST /v1/wa/messages (log + intent)
+chat pembeli ─▶ bot ─▶ layanan AI (/v1/intent, /v1/extract-order)
+                 │
+                 └─▶ API: GET /v1/menus, POST /v1/orders (source=whatsapp|telegram), GET /v1/queue/orders/{id},
+                          POST /v1/wa/messages (log + intent)
 ```
 
 1. Ambil menu aktif dari `GET /v1/menus` (cache ±5 menit), kirim ke layanan AI sebagai katalog.
@@ -235,11 +235,13 @@ Intent awal: `pesan`, `tanya_menu`, `tanya_harga`, `tanya_jam_buka`, `cek_antrea
 }
 ```
 
+Field tambahan T31 (aditif): `outOfScope` (boolean, default `false`; `true` = bot menolak dengan sopan, `order` selalu `null`) dan `engine` (`gemini` atau `rules`). Kalau Gemini gagal/kuota habis, layanan memakai ekstraktor aturan, jadi respons tetap `200`.
+
 Aturan:
 
 - Layanan AI tidak memanggil API pesanan; bot yang memanggil setelah pembeli konfirmasi.
 - Error memakai bentuk yang sama: `{ "error": { "code", "message", "details"? } }`.
-- Sesuai Playbook: model utama dilatih tim sendiri dari data DS, bukan model siap pakai atau API ChatGPT/LLM pihak ketiga.
+- Sesuai Playbook: model utama (intent) dilatih tim sendiri dari data DS, bukan model siap pakai atau API ChatGPT/LLM pihak ketiga. Gemini hanya dipakai sebagai fitur tambahan generatif untuk ekstraksi pesanan (T31), dengan cadangan aturan.
 
 ## Klien yang dibuat dari kontrak
 

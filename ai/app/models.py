@@ -2,9 +2,12 @@
 
 Cara memasang model:
 1. Latih model lewat `python train.py` -> menghasilkan `ai/artifacts/intent.joblib`.
-2. `load_models()` memuat `SklearnIntent` dan `RuleOrderExtractor`.
+2. `load_models()` memuat `SklearnIntent` dan ekstraktor pesanan:
+   - `GEMINI_API_KEY` diisi -> `FallbackExtractor(Gemini, RuleOrderExtractor)` (T31).
+   - tidak diisi -> `RuleOrderExtractor` saja.
 """
 
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,8 +16,11 @@ from typing import Protocol
 import joblib
 
 from .extractor import RuleOrderExtractor
+from .gemini import GeminiError, GeminiOrderExtractor
 from .preprocess import normalize_text
 from .schemas import ExtractResult, Intent, IntentResult, MenuRef
+
+log = logging.getLogger(__name__)
 
 MODEL_DIR = Path(os.environ.get("AI_MODEL_DIR", Path(__file__).parent.parent / "artifacts"))
 OUT_OF_SCOPE_THRESHOLD = float(os.environ.get("AI_OOS_THRESHOLD", "0.35"))
@@ -57,6 +63,29 @@ class SklearnIntent:
         )
 
 
+class FallbackExtractor:
+    """Pakai `primary` (Gemini); kalau gagal/kuota habis/timeout, pakai `fallback` (aturan).
+
+    Pesanan pembeli tidak hilang walau layanan generatif bermasalah (risiko di Project Plan).
+    """
+
+    def __init__(self, primary: OrderExtractor, fallback: OrderExtractor):
+        self.primary, self.fallback = primary, fallback
+
+    def extract(self, text: str, menus: list[MenuRef]) -> ExtractResult:
+        try:
+            return self.primary.extract(text, menus)
+        except GeminiError as exc:
+            log.warning("Ekstraksi Gemini gagal, pakai aturan: %s", exc)
+            return self.fallback.extract(text, menus)
+
+
+def build_extractor() -> OrderExtractor:
+    rules = RuleOrderExtractor()
+    gemini = GeminiOrderExtractor.from_env()
+    return FallbackExtractor(gemini, rules) if gemini else rules
+
+
 @dataclass
 class Registry:
     intent: IntentModel | None = None
@@ -72,5 +101,5 @@ def load_models(model_dir: Path = MODEL_DIR) -> Registry:
     intent_path = model_dir / "intent.joblib"
     if intent_path.exists():
         registry.intent = SklearnIntent(intent_path)
-        registry.extractor = RuleOrderExtractor()
+        registry.extractor = build_extractor()
     return registry
