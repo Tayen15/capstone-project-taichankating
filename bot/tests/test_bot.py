@@ -65,8 +65,8 @@ def convo(ai, backend=None):
     return Conversation(ai=ai, backend=backend or MockBackend(), web_url="https://web.test")
 
 
-def say(c, text, key="wa:628111"):
-    return "\n".join(c.handle(key, "whatsapp", text, "WA ••8111"))
+def say(c, text, key="wa:6281234568111"):
+    return "\n".join(c.handle(key, "whatsapp", text, "WA ••8111", customer_wa="6281234568111"))
 
 
 def test_order_flow_summary_confirm_and_queue():
@@ -75,16 +75,22 @@ def test_order_flow_summary_confirm_and_queue():
 
     out = say(c, "crispy 2 pedes sambel pisah es teh 2 bungkus")
     assert "2x Taichan Crispy (pedas, sambal dipisah) — Rp46.000" in out
-    assert "2x Teh Manis/Tawar — Rp10.000" in out
+    assert "2x Teh Manis — Rp10.000" in out
     assert "Bungkus" in out and "Rp56.000" in out and "YA" in out
     assert backend.orders == {}  # belum dibuat sebelum konfirmasi
 
     out = say(c, "Iya!")
     order = next(iter(backend.orders.values()))
-    assert order["source"] == "whatsapp"
-    assert order["customerName"] == "WA ••8111"
+    body = order["body"]  # body POST /v1/orders (API v2)
+    assert body["source"] == "whatsapp"
+    assert body["type"] == "takeaway"
+    assert body["customerName"] == "WA ••8111"
+    assert body["customerWa"] == "6281234568111"
+    assert body["items"] == [
+        {"menuId": "M04", "quantity": 2, "note": "pedas, sambal dipisah"},
+        {"menuId": "M07", "quantity": 2},
+    ]
     assert order["totalPrice"] == 56000
-    assert order["items"][1].get("spiceLevel") is None
     assert "#1" in out and "Rp56.000" in out
     assert f"https://web.test/antrean?order={order['id']}" in out
 
@@ -153,10 +159,13 @@ def test_api_down_keeps_pending_order_for_retry():
     class DownBackend(MockBackend):
         down = True
 
-        def create_order(self, payload):
+        keys: list[str] = []
+
+        def create_order(self, draft, **kw):
+            self.keys.append(kw["idempotency_key"])
             if self.down:
                 raise BackendError(503, "API_UNREACHABLE", "x")
-            return super().create_order(payload)
+            return super().create_order(draft, **kw)
 
     backend = DownBackend()
     c = convo(FakeAI(extract=CRISPY_BUNGKUS), backend)
@@ -164,16 +173,20 @@ def test_api_down_keeps_pending_order_for_retry():
     assert "belum* tercatat" in say(c, "ya")
     backend.down = False
     assert "Pesanan diterima" in say(c, "ya")
+    # Coba ulang memakai Idempotency-Key yang sama: API mengembalikan pesanan yang sama.
+    assert len(backend.keys) == 2 and backend.keys[0] == backend.keys[1]
 
 
 def test_menu_unavailable_from_api():
     class Unavailable(MockBackend):
-        def create_order(self, payload):
-            raise BackendError(422, "MENU_UNAVAILABLE", "x", {"menuIds": ["M04"]})
+        def create_order(self, draft, **kw):
+            raise BackendError(409, "RULE_VIOLATION", "Stok Taichan Crispy habis hari ini")
 
     c = convo(FakeAI(extract=CRISPY_BUNGKUS), Unavailable())
     say(c, "crispy 2")
-    assert "M04 sedang tidak tersedia" in say(c, "ya")
+    out = say(c, "ya")
+    assert "Stok Taichan Crispy habis hari ini" in out
+    assert "Belum ada pesanan yang menunggu" in say(c, "ya")  # draf dibuang
 
 
 # ---- WhatsApp webhook -----------------------------------------------------------------
@@ -367,3 +380,77 @@ def test_telegram_ignores_edited_message_and_keeps_url_underscores():
     )
     out = plain("Ketik _menu_ ya. Pantau: https://web.test/antrean?order=a_b_c *Total*")
     assert out == "Ketik menu ya. Pantau: https://web.test/antrean?order=a_b_c Total"
+
+
+def test_webhook_logs_inbound_and_outbound_to_api():
+    backend = MockBackend()
+    ai = FakeAI(intent={"intent": "pesan", "confidence": 0.93, "outOfScope": False},
+                extract=CRISPY_BUNGKUS)  # fmt: skip
+    app = create_app(
+        Settings(wa_verify_token="vt", wa_app_secret="s3cret"),
+        conversation=Conversation(ai=ai, backend=backend, web_url="https://web.test"),
+        wa_send=lambda to, body: "wamid.out1",
+    )
+    payload = json.loads(json.dumps(WA_PAYLOAD))
+    payload["entry"][0]["changes"][0]["value"]["messages"] = payload["entry"][0]["changes"][0][
+        "value"
+    ]["messages"][:1]
+    body = json.dumps(payload).encode()
+    sig = "sha256=" + hmac.new(b"s3cret", body, hashlib.sha256).hexdigest()
+    TestClient(app).post("/webhook/whatsapp", content=body, headers={"x-hub-signature-256": sig})
+
+    inbound, outbound = backend.wa_log
+    assert inbound["waMessageId"] == "wamid.1" and inbound["direction"] == "inbound"
+    assert inbound["intent"] == "place_order" and inbound["intentConfidence"] == 0.93
+    assert outbound["waMessageId"] == "wamid.out1" and outbound["direction"] == "outbound"
+    assert "Taichan Crispy" in outbound["body"]
+
+
+def test_telegram_order_in_http_mode_gets_clear_message():
+    class NeedsWa(MockBackend):
+        def create_order(self, draft, **kw):
+            if not kw["customer_wa"]:
+                raise BackendError(422, "WHATSAPP_REQUIRED", "Silakan pesan lewat WhatsApp")
+            return super().create_order(draft, **kw)
+
+    c = convo(FakeAI(extract=CRISPY_BUNGKUS), NeedsWa())
+    c.handle("tg:99", "telegram", "crispy 2", "TG ••99")
+    out = "\n".join(c.handle("tg:99", "telegram", "ya", "TG ••99"))
+    assert "Silakan pesan lewat WhatsApp" in out
+
+
+def test_wrong_api_key_keeps_draft_and_hides_raw_error():
+    class BadKey(MockBackend):
+        bad = True
+
+        def create_order(self, draft, **kw):
+            if self.bad:
+                raise BackendError(401, "UNAUTHORIZED", "Token tidak berlaku")
+            return super().create_order(draft, **kw)
+
+    backend = BadKey()
+    c = convo(FakeAI(extract=CRISPY_BUNGKUS), backend)
+    say(c, "crispy 2")
+    out = say(c, "ya")
+    assert "belum* tercatat" in out and "Token tidak berlaku" not in out
+    backend.bad = False
+    assert "Pesanan diterima" in say(c, "ya")  # draf masih ada
+
+
+def test_source_is_passed_to_backend():
+    backend = MockBackend()
+    c = convo(FakeAI(extract=CRISPY_BUNGKUS), backend)
+    c.handle("tg:99", "telegram", "crispy 2", "TG ••99")
+    c.handle("tg:99", "telegram", "ya", "TG ••99")
+    order = next(iter(backend.orders.values()))
+    assert order["body"]["source"] == "telegram" and "customerWa" not in order["body"]
+
+
+def test_handle_turn_returns_log_info_for_that_message():
+    ai = FakeAI(intent={"intent": "pesan", "confidence": 0.81, "outOfScope": False},
+                extract=CRISPY_BUNGKUS)  # fmt: skip
+    c = convo(ai)
+    first = c.handle_turn("wa:6281234568111", "whatsapp", "crispy 2", "WA", "6281234568111")
+    assert first.intent == "pesan" and first.confidence == 0.81 and first.created_order_id is None
+    second = c.handle_turn("wa:6281234568111", "whatsapp", "ya", "WA", "6281234568111")
+    assert second.intent is None and second.created_order_id is not None

@@ -8,7 +8,8 @@ Kontrak: [`docs/api-contract.md#bot-telegram--whatsapp-t35`](../docs/api-contrac
 WhatsApp / Telegram ─► bot (webhook) ─► ai/ POST /v1/intent
                                        └► ai/ POST /v1/extract-order (Gemini + cadangan aturan)
                          │
-                         └► API utama: GET /v1/menus, POST /v1/orders, GET /v1/queue/{id}
+                         └► API utama (x-api-key): GET /v1/menus, POST /v1/orders (Idempotency-Key),
+                            GET /v1/queue/orders/{id}, POST /v1/wa/messages (log + intent)
                             (BACKEND_MODE=mock: tiruan di memori, belum butuh API/DB)
 ```
 
@@ -79,20 +80,38 @@ Catatan kuota nomor uji: gratis, penerima maks. 5 nomor terdaftar; bot hanya mem
 
 Lihat [`.env.example`](.env.example). Semua token/secret hanya di `.env` lokal atau env platform deploy, **tidak pernah** di-commit.
 
-| Env                                 | Default                 | Isi                                                    |
-| ----------------------------------- | ----------------------- | ------------------------------------------------------ |
-| `AI_URL`                            | `http://localhost:8000` | Layanan `ai/`                                          |
-| `API_URL`                           | `http://localhost:3000` | API utama                                              |
-| `BACKEND_MODE`                      | `mock`                  | `mock` (memori) atau `http` (API utama, integrasi T35) |
-| `WEB_URL`                           | `http://localhost:4321` | Untuk link cek antrean                                 |
-| `AI_TIMEOUT_S`                      | `20`                    | Timeout ke `ai/`, harus > `GEMINI_TIMEOUT_S`           |
-| `PENDING_TTL_S`                     | `1200`                  | Umur draf pesanan sebelum kedaluwarsa                  |
-| `WA_*`                              |                         | Lihat setup WhatsApp                                   |
-| `TG_BOT_TOKEN`, `TG_WEBHOOK_SECRET` |                         | Telegram                                               |
+| Env                                 | Default                 | Isi                                                                              |
+| ----------------------------------- | ----------------------- | -------------------------------------------------------------------------------- |
+| `AI_URL`                            | `http://localhost:8000` | Layanan `ai/`                                                                    |
+| `API_URL`                           | `http://localhost:3000` | API utama                                                                        |
+| `BACKEND_MODE`                      | `mock`                  | `mock` (memori) atau `http` (API utama, integrasi T35)                           |
+| `SERVICE_API_KEY`                   |                         | Sama dengan `SERVICE_API_KEY` API utama (header `x-api-key`), wajib untuk `http` |
+| `WA_LOG`                            | `1`                     | `0` = jangan catat pesan ke `POST /v1/wa/messages`                               |
+| `WEB_URL`                           | `http://localhost:4321` | Untuk link cek antrean                                                           |
+| `AI_TIMEOUT_S`                      | `20`                    | Timeout ke `ai/`, harus > `GEMINI_TIMEOUT_S`                                     |
+| `PENDING_TTL_S`                     | `1200`                  | Umur draf pesanan sebelum kedaluwarsa                                            |
+| `WA_*`                              |                         | Lihat setup WhatsApp                                                             |
+| `TG_BOT_TOKEN`, `TG_WEBHOOK_SECRET` |                         | Telegram                                                                         |
 
-## Belum dikerjakan (T35, bersama Irfan)
+## Integrasi API v2 (T35)
 
-- Mode `BACKEND_MODE=http` sudah memanggil `/v1/menus`, `/v1/orders`, `/v1/queue/{id}` sesuai kontrak, tapi belum diuji ke API yang berjalan.
-- Link bayar sandbox (Midtrans/Xendit): hook `Conversation.payment_link` sudah ada, implementasinya menunggu endpoint pembayaran di API.
-- Riwayat pesan, intent, dan hasil ekstraksi disimpan di DB (sekarang state percakapan hanya di memori, hilang saat restart).
+`BACKEND_MODE=http` memakai API utama v2 (`apps/api`) dan sudah diuji ke API yang berjalan (Postgres + seed master):
+
+| Bot                                                | API v2                                                                                                                                                                                         |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ambil menu                                         | `GET /v1/menus` → `data[]`; kategori `Taichan/Minuman/Karbo/Tambahan` dipetakan ke `sate/minuman/pelengkap/add_on` untuk layanan AI                                                            |
+| Konfirmasi YA                                      | `POST /v1/orders` dengan `x-api-key`, `Idempotency-Key` = id draf, `source: whatsapp`, `customerWa`, `type` `dine_in/takeaway/gojek_pickup`. Level pedas & sambal dipisah masuk `items[].note` |
+| Balas YA lagi setelah API timeout                  | Idempotency-Key sama → API mengembalikan pesanan yang sama, tidak dobel                                                                                                                        |
+| Cek antrean                                        | `GET /v1/queue/orders/{id}` (status `queued/processing/ready/...`, `ordersAhead`)                                                                                                              |
+| Riwayat chat                                       | `POST /v1/wa/messages` untuk pesan masuk (intent `place_order/ask_menu/check_queue/other` + confidence, `orderId` kalau ada) dan balasan keluar. Matikan dengan `WA_LOG=0`                     |
+| Ditolak aturan bisnis (menu/stok/validasi)         | `message` dari API (Bahasa Indonesia) ditampilkan ke pembeli, draf dibuang                                                                                                                     |
+| API mati / 5xx / 401-403 (`SERVICE_API_KEY` salah) | Draf disimpan, pembeli bisa balas YA lagi                                                                                                                                                      |
+
+Menjalankan API lokal **tanpa Docker**: API hanya butuh PostgreSQL (versi 16/17). Pakai Postgres yang di-install biasa (Windows: installer EDB dari postgresql.org) atau database gratis Supabase/Neon, isi `DATABASE_URL` di `.env` root, lalu `bun run db:migrate && bun run db:seed -- --master-only && bun run dev`. Isi `SERVICE_API_KEY` yang sama di `.env` root (API) dan `bot/.env`.
+
+Belum bisa / perlu keputusan tim:
+
+- **Link bayar:** bot belum bisa membuat link bayar karena `POST /v1/orders/{id}/payments` hanya untuk owner/kasir. Hook `Conversation.payment_link` sudah ada; butuh akses bot (`service`) ke pembayaran `gateway` atau endpoint khusus dari Irfan.
+- **Telegram:** API v2 saat ini hanya menerima `source: whatsapp` + `customerWa` (62…). Bot meneruskan `source` sesuai kanal; di mode `http` pesanan Telegram ditolak dengan pesan yang jelas sampai API mengizinkan `source: telegram`, lalu set `API_ACCEPTS_TELEGRAM=1`. Dengan `BACKEND_MODE=mock` Telegram tetap bisa dipakai untuk demo.
+- State percakapan (draf, pesanan terakhir) masih di memori bot dan hilang saat restart.
 - Deploy (Render, Docker: `bot/Dockerfile`).

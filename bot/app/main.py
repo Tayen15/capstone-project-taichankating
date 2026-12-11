@@ -14,9 +14,9 @@ from . import replies as R
 from . import telegram as tg
 from . import whatsapp as wa
 from .ai_client import HttpAI
-from .backend import build_backend
+from .backend import INTENT_TO_API, WA_PHONE, BackendError, build_backend
 from .config import Settings
-from .conversation import Conversation
+from .conversation import Conversation, Turn
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("bot")
@@ -25,7 +25,13 @@ log = logging.getLogger("bot")
 def build_conversation(s: Settings) -> Conversation:
     return Conversation(
         ai=HttpAI(s.ai_url, s.ai_timeout_s),
-        backend=build_backend(s.backend_mode, s.api_url, s.http_timeout_s),
+        backend=build_backend(
+            s.backend_mode,
+            s.api_url,
+            s.service_api_key,
+            s.http_timeout_s,
+            accepts_telegram=s.api_accepts_telegram,
+        ),
         web_url=s.web_url,
         pending_ttl_s=s.pending_ttl_s,
     )
@@ -55,10 +61,47 @@ def create_app(
     app.state.conversation = convo
     wa_dedupe, tg_dedupe = wa.Dedupe(), wa.Dedupe()
 
-    def on_wa(msg: wa.IncomingMessage) -> list[str]:
+    def on_wa(msg: wa.IncomingMessage) -> Turn:
         if not msg.text:
-            return [R.NON_TEXT]
-        return convo.handle(f"wa:{msg.wa_id}", "whatsapp", msg.text, wa.customer_label(msg.wa_id))
+            return Turn([R.NON_TEXT])
+        return convo.handle_turn(
+            f"wa:{msg.wa_id}",
+            "whatsapp",
+            msg.text,
+            wa.customer_label(msg.wa_id),
+            customer_wa=msg.wa_id,
+        )
+
+    def log_wa(msg: wa.IncomingMessage, turn: Turn, sent_ids: list[str | None]) -> None:
+        """Riwayat pesan + intent ke POST /v1/wa/messages (T35). Best-effort, tidak memblokir.
+
+        Info intent/pesanan diambil dari `turn` (disalin di dalam lock chat), bukan dari state
+        yang bisa sudah diubah pesan berikutnya.
+        """
+        if not s.wa_log_enabled or not WA_PHONE.match(msg.wa_id):
+            return
+        inbound = {
+            "waMessageId": msg.message_id,
+            "direction": "inbound",
+            "waPhone": msg.wa_id,
+            "body": (msg.text or "[pesan non-teks]")[:4096],
+        }
+        if msg.text:
+            inbound["intent"] = INTENT_TO_API.get(turn.intent or "", "other")
+            if turn.confidence is not None:
+                inbound["intentConfidence"] = round(float(turn.confidence), 4)
+        if turn.created_order_id:
+            inbound["orderId"] = turn.created_order_id
+        entries = [inbound]
+        for body, sent_id in zip(turn.replies, sent_ids, strict=True):
+            if sent_id:
+                out = {"waMessageId": sent_id, "direction": "outbound", "waPhone": msg.wa_id}
+                entries.append(out | {"body": body[:4096]})
+        for entry in entries:
+            try:
+                convo.backend.log_message(entry)
+            except BackendError as exc:
+                log.warning("Log WA gagal (%s): %s", exc.code, exc.message)
 
     @app.get("/health")
     def health():
@@ -97,7 +140,7 @@ def create_app(
         if wa_send is None:
             log.error("WA_ACCESS_TOKEN / WA_PHONE_NUMBER_ID belum diisi; pesan diabaikan")
             return {"ok": True}
-        tasks.add_task(wa.handle_payload, wa.loads(body), on_wa, wa_send, wa_dedupe)
+        tasks.add_task(wa.handle_payload, wa.loads(body), on_wa, wa_send, wa_dedupe, log_wa)
         return {"ok": True}
 
     def on_tg(update: dict) -> None:
