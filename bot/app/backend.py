@@ -56,6 +56,9 @@ INTENT_TO_API = {
 WA_PHONE = re.compile(r"^62[0-9]{8,13}$")
 # Error yang layak dicoba ulang dengan Idempotency-Key yang sama (pesanan mungkin belum tercatat).
 TRANSIENT_CODES = {"API_UNREACHABLE", "RETRY", "TIMEOUT", "RATE_LIMITED", "INTERNAL"}
+# 401/403 = SERVICE_API_KEY kosong/salah (salah konfigurasi di sisi bot, bukan salah pembeli):
+# pembeli cukup melihat "sistem gangguan" dan drafnya tetap disimpan.
+CONFIG_ERROR_STATUS = {401, 403}
 
 
 class BackendError(Exception):
@@ -67,16 +70,40 @@ class BackendError(Exception):
 
     @property
     def transient(self) -> bool:
-        return self.status >= 500 or self.code in TRANSIENT_CODES
+        return (
+            self.status >= 500 or self.status in CONFIG_ERROR_STATUS or self.code in TRANSIENT_CODES
+        )
 
 
 class Backend(Protocol):
     def list_menus(self) -> list[dict]: ...
     def create_order(
-        self, draft: dict, *, customer_name: str, customer_wa: str | None, idempotency_key: str
+        self,
+        draft: dict,
+        *,
+        source: str,
+        customer_name: str,
+        customer_wa: str | None,
+        idempotency_key: str,
     ) -> dict: ...
     def get_queue_ticket(self, order_id: str) -> dict: ...
     def log_message(self, entry: dict) -> None: ...
+
+
+def clip(text: str, limit: int) -> str:
+    """Potong ke `limit` unit UTF-16, sama dengan `maxLength` di validasi API (JavaScript).
+
+    Emoji dihitung 2 unit di JS tapi 1 karakter di Python, jadi `text[:limit]` bisa lolos di sini
+    tapi ditolak API (422 VALIDATION).
+    """
+    out, used = [], 0
+    for ch in text:
+        size = 2 if ord(ch) > 0xFFFF else 1
+        if used + size > limit:
+            break
+        out.append(ch)
+        used += size
+    return "".join(out)
 
 
 def item_note(item: dict) -> str | None:
@@ -88,11 +115,15 @@ def item_note(item: dict) -> str | None:
         parts.append("sambal dipisah")
     if item.get("note"):
         parts.append(str(item["note"]))
-    return ", ".join(parts)[:100] or None
+    return clip(", ".join(parts), 100) or None
 
 
-def build_order_body(draft: dict, customer_name: str, customer_wa: str | None) -> dict:
-    """Draf dari layanan AI -> body `POST /v1/orders` (OrderCreate v2)."""
+def build_order_body(draft: dict, source: str, customer_name: str, customer_wa: str | None) -> dict:
+    """Draf dari layanan AI -> body `POST /v1/orders` (OrderCreate v2).
+
+    Batas sama dengan apps/api (orders/model.ts + CHECK SQL): quantity 1-99, note item <= 100,
+    customerName <= 50, notes <= 200, maksimal 30 item.
+    """
     items = []
     for it in draft["items"]:
         body = {"menuId": it["menuId"], "quantity": max(1, min(int(it["quantity"]), 99))}
@@ -100,15 +131,15 @@ def build_order_body(draft: dict, customer_name: str, customer_wa: str | None) -
             body["note"] = note
         items.append(body)
     order = {
-        "customerName": (customer_name.strip() or "Pembeli WA")[:50],
-        "source": "whatsapp",
+        "customerName": clip(customer_name.strip() or "Pembeli", 50),
+        "source": source,
         "type": TYPE_TO_API.get(draft.get("type", ""), "dine_in"),
         "items": items,
     }
     if customer_wa:
         order["customerWa"] = customer_wa
     if draft.get("note"):
-        order["notes"] = str(draft["note"])[:200]
+        order["notes"] = clip(str(draft["note"]), 200)
     return order
 
 
@@ -131,7 +162,11 @@ class HttpBackend:
         api_key: str,
         timeout_s: float = 10,
         client: httpx.Client | None = None,
+        accepts_telegram: bool = False,
     ):
+        # API v2 saat ini hanya menerima source=whatsapp (+ customerWa). Set True (env
+        # API_ACCEPTS_TELEGRAM=1) setelah API mengizinkan source=telegram tanpa customerWa.
+        self.accepts_telegram = accepts_telegram
         headers = {"x-api-key": api_key} if api_key else {}
         self._http = client or httpx.Client(
             base_url=base_url.rstrip("/"), timeout=timeout_s, headers=headers
@@ -179,19 +214,33 @@ class HttpBackend:
         return self._menus.value or []
 
     def create_order(
-        self, draft: dict, *, customer_name: str, customer_wa: str | None, idempotency_key: str
+        self,
+        draft: dict,
+        *,
+        source: str,
+        customer_name: str,
+        customer_wa: str | None,
+        idempotency_key: str,
     ) -> dict:
-        if not customer_wa or not WA_PHONE.match(customer_wa):
+        if source == "telegram" and not self.accepts_telegram:
+            raise BackendError(
+                422,
+                "SOURCE_NOT_SUPPORTED",
+                "Pemesanan lewat Telegram belum bisa dicatat ke sistem antrean. Silakan pesan "
+                "lewat WhatsApp atau langsung di kasir ya kak.",
+            )
+        if source == "whatsapp" and not (customer_wa and WA_PHONE.match(customer_wa)):
             raise BackendError(
                 422,
                 "WHATSAPP_REQUIRED",
                 "Pemesanan lewat chat ini belum bisa dicatat. Silakan pesan lewat WhatsApp "
                 "nomor Indonesia (62...) atau langsung di kasir ya kak.",
             )
+        wa = customer_wa if source == "whatsapp" else None
         order = self._req(
             "POST",
             "/v1/orders",
-            json=build_order_body(draft, customer_name, customer_wa),
+            json=build_order_body(draft, source, customer_name, wa),
             headers={"idempotency-key": idempotency_key},
         )
         return {
@@ -246,12 +295,18 @@ class MockBackend:
         return self.menus
 
     def create_order(
-        self, draft: dict, *, customer_name: str, customer_wa: str | None, idempotency_key: str
+        self,
+        draft: dict,
+        *,
+        source: str,
+        customer_name: str,
+        customer_wa: str | None,
+        idempotency_key: str,
     ) -> dict:
         if idempotency_key in self.by_key:
             o = self.orders[self.by_key[idempotency_key]]
             return {"id": o["id"], "queueNumber": o["queueNumber"], "totalPrice": o["totalPrice"]}
-        body = build_order_body(draft, customer_name, customer_wa)
+        body = build_order_body(draft, source, customer_name, customer_wa)
         by_id = {m["id"]: m for m in self.menus}
         missing = [i["menuId"] for i in body["items"] if i["menuId"] not in by_id]
         if missing:
@@ -294,9 +349,11 @@ class MockBackend:
         self.wa_log.append(entry)
 
 
-def build_backend(mode: str, api_url: str, api_key: str, timeout_s: float) -> Backend:
+def build_backend(
+    mode: str, api_url: str, api_key: str, timeout_s: float, accepts_telegram: bool = False
+) -> Backend:
     if mode == "http":
         if not api_key:
-            log.error("BACKEND_MODE=http tapi API_KEY kosong: POST /v1/orders akan ditolak (401)")
-        return HttpBackend(api_url, api_key, timeout_s)
+            log.error("BACKEND_MODE=http tapi SERVICE_API_KEY kosong: POST /v1/orders akan 401")
+        return HttpBackend(api_url, api_key, timeout_s, accepts_telegram=accepts_telegram)
     return MockBackend()

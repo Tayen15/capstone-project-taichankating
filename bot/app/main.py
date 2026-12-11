@@ -16,7 +16,7 @@ from . import whatsapp as wa
 from .ai_client import HttpAI
 from .backend import INTENT_TO_API, WA_PHONE, BackendError, build_backend
 from .config import Settings
-from .conversation import Conversation
+from .conversation import Conversation, Turn
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("bot")
@@ -25,7 +25,13 @@ log = logging.getLogger("bot")
 def build_conversation(s: Settings) -> Conversation:
     return Conversation(
         ai=HttpAI(s.ai_url, s.ai_timeout_s),
-        backend=build_backend(s.backend_mode, s.api_url, s.service_api_key, s.http_timeout_s),
+        backend=build_backend(
+            s.backend_mode,
+            s.api_url,
+            s.service_api_key,
+            s.http_timeout_s,
+            accepts_telegram=s.api_accepts_telegram,
+        ),
         web_url=s.web_url,
         pending_ttl_s=s.pending_ttl_s,
     )
@@ -55,10 +61,10 @@ def create_app(
     app.state.conversation = convo
     wa_dedupe, tg_dedupe = wa.Dedupe(), wa.Dedupe()
 
-    def on_wa(msg: wa.IncomingMessage) -> list[str]:
+    def on_wa(msg: wa.IncomingMessage) -> Turn:
         if not msg.text:
-            return [R.NON_TEXT]
-        return convo.handle(
+            return Turn([R.NON_TEXT])
+        return convo.handle_turn(
             f"wa:{msg.wa_id}",
             "whatsapp",
             msg.text,
@@ -66,11 +72,14 @@ def create_app(
             customer_wa=msg.wa_id,
         )
 
-    def log_wa(msg: wa.IncomingMessage, replies: list[str], sent_ids: list[str | None]) -> None:
-        """Riwayat pesan + intent ke POST /v1/wa/messages (T35). Best-effort, tidak memblokir."""
+    def log_wa(msg: wa.IncomingMessage, turn: Turn, sent_ids: list[str | None]) -> None:
+        """Riwayat pesan + intent ke POST /v1/wa/messages (T35). Best-effort, tidak memblokir.
+
+        Info intent/pesanan diambil dari `turn` (disalin di dalam lock chat), bukan dari state
+        yang bisa sudah diubah pesan berikutnya.
+        """
         if not s.wa_log_enabled or not WA_PHONE.match(msg.wa_id):
             return
-        st = convo.state(f"wa:{msg.wa_id}")
         inbound = {
             "waMessageId": msg.message_id,
             "direction": "inbound",
@@ -78,13 +87,13 @@ def create_app(
             "body": (msg.text or "[pesan non-teks]")[:4096],
         }
         if msg.text:
-            inbound["intent"] = INTENT_TO_API.get(st.last_intent or "", "other")
-            if st.last_confidence is not None:
-                inbound["intentConfidence"] = round(float(st.last_confidence), 4)
-        if st.last_created_order_id:
-            inbound["orderId"] = st.last_created_order_id
+            inbound["intent"] = INTENT_TO_API.get(turn.intent or "", "other")
+            if turn.confidence is not None:
+                inbound["intentConfidence"] = round(float(turn.confidence), 4)
+        if turn.created_order_id:
+            inbound["orderId"] = turn.created_order_id
         entries = [inbound]
-        for body, sent_id in zip(replies, sent_ids, strict=True):
+        for body, sent_id in zip(turn.replies, sent_ids, strict=True):
             if sent_id:
                 out = {"waMessageId": sent_id, "direction": "outbound", "waPhone": msg.wa_id}
                 entries.append(out | {"body": body[:4096]})

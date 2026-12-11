@@ -60,7 +60,11 @@ def test_create_order_sends_v2_body_and_idempotency_key():
         "note": "jangan lama ya",
     }
     order = b.create_order(
-        draft, customer_name="WA ••8111", customer_wa="6281234568111", idempotency_key="key-1"
+        draft,
+        source="whatsapp",
+        customer_name="WA ••8111",
+        customer_wa="6281234568111",
+        idempotency_key="key-1",
     )
     assert order == {"id": ORDER_ID, "queueNumber": 7, "totalPrice": 56000}
     req = calls[0]
@@ -79,13 +83,47 @@ def test_create_order_sends_v2_body_and_idempotency_key():
     }
 
 
-def test_create_order_without_wa_number_is_rejected_locally():
+@pytest.mark.parametrize(
+    ("source", "wa", "code"),
+    [("whatsapp", None, "WHATSAPP_REQUIRED"), ("whatsapp", "0812", "WHATSAPP_REQUIRED"),
+     ("telegram", None, "SOURCE_NOT_SUPPORTED")],
+)  # fmt: skip
+def test_order_rejected_locally_before_calling_api(source, wa, code):
     b, calls = backend(lambda req: httpx.Response(500))
     with pytest.raises(BackendError) as exc:
-        b.create_order({"type": "bungkus", "items": []}, customer_name="TG", customer_wa=None,
-                       idempotency_key="k")  # fmt: skip
-    assert exc.value.code == "WHATSAPP_REQUIRED" and not exc.value.transient
+        b.create_order({"type": "bungkus", "items": []}, source=source, customer_name="X",
+                       customer_wa=wa, idempotency_key="k")  # fmt: skip
+    assert exc.value.code == code and not exc.value.transient
     assert calls == []
+
+
+def test_telegram_source_is_passed_through_when_api_accepts_it():
+    b, calls = backend(
+        lambda req: httpx.Response(201, json={"id": ORDER_ID, "queueNumber": 1, "totalAmount": 1})
+    )
+    b.accepts_telegram = True
+    draft = {"type": "pickup_gojek", "items": [{"menuId": CRISPY, "quantity": 1}]}
+    b.create_order(draft, source="telegram", customer_name="TG ••1234",
+                   customer_wa="6281234568111", idempotency_key="k")  # fmt: skip
+    body = json.loads(calls[0].content)
+    assert body["source"] == "telegram" and body["type"] == "gojek_pickup"
+    assert "customerWa" not in body
+
+
+def test_limits_match_api_validation():
+    from app.backend import build_order_body, clip
+
+    assert len(clip("a" * 120, 100)) == 100
+    # Emoji = 2 unit UTF-16 di JS (maxLength API), jadi dipotong lebih awal.
+    assert clip("🔥" * 60, 100) == "🔥" * 50
+    body = build_order_body(
+        {"type": "bungkus", "items": [{"menuId": CRISPY, "quantity": 150, "note": "x" * 300}],
+         "note": "y" * 300},
+        "whatsapp", "N" * 80, "6281234568111",
+    )  # fmt: skip
+    assert body["items"][0]["quantity"] == 99
+    assert len(body["items"][0]["note"]) == 100
+    assert len(body["customerName"]) == 50 and len(body["notes"]) == 200
 
 
 def test_queue_ticket_uses_new_path():
@@ -100,7 +138,7 @@ def test_queue_ticket_uses_new_path():
 @pytest.mark.parametrize(
     ("status", "code", "transient"),
     [(422, "INVALID_INPUT", False), (409, "RULE_VIOLATION", False), (503, "RETRY", True),
-     (401, "UNAUTHORIZED", False)],
+     (401, "UNAUTHORIZED", True), (403, "FORBIDDEN", True)],
 )  # fmt: skip
 def test_errors_follow_contract(status, code, transient):
     body = {"error": {"code": code, "message": "Pesan API", "requestId": "r1"}}

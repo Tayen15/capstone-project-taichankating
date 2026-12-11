@@ -15,6 +15,8 @@ class Settings:
     backend_mode: str = field(default_factory=lambda: _env("BACKEND_MODE", "mock"))
     # Sama dengan SERVICE_API_KEY di API (header x-api-key). Minta ke Irfan, jangan di-commit.
     service_api_key: str = field(default_factory=lambda: _env("SERVICE_API_KEY"))
+    # 1 setelah API utama menerima source=telegram (tanpa customerWa).
+    api_accepts_telegram: bool = field(default_factory=lambda: _env("API_ACCEPTS_TELEGRAM") == "1")
     # Catat pesan masuk/keluar ke POST /v1/wa/messages (hanya mode http).
     wa_log_enabled: bool = field(default_factory=lambda: _env("WA_LOG", "1") != "0")
     web_url: str = field(default_factory=lambda: _env("WEB_URL", "http://localhost:4321"))

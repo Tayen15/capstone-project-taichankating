@@ -71,13 +71,23 @@ STATUS_TEXT = {
 }
 
 
+@dataclass(frozen=True)
+class Turn:
+    """Hasil satu pesan: balasan + info untuk log WA, disalin saat lock chat masih dipegang."""
+
+    replies: list[str]
+    intent: str | None = None
+    confidence: float | None = None
+    created_order_id: str | None = None
+
+
 @dataclass
 class ChatState:
     pending: dict | None = None  # draf OrderCreate menunggu konfirmasi
     pending_at: float = 0.0  # time.monotonic() saat draf dibuat
     draft_id: str | None = None  # calon idempotency key untuk POST /v1/orders (T35)
     last_order_id: str | None = None
-    # Info pesan terakhir untuk log WA (POST /v1/wa/messages).
+    # Info pesan yang sedang diproses; hanya dibaca di dalam lock lewat `Turn`.
     last_intent: str | None = None
     last_confidence: float | None = None
     last_created_order_id: str | None = None
@@ -117,11 +127,22 @@ class Conversation:
         customer_label: str,
         customer_wa: str | None = None,
     ) -> list[str]:
+        return self.handle_turn(chat_key, source, text, customer_label, customer_wa).replies
+
+    def handle_turn(
+        self,
+        chat_key: str,
+        source: str,
+        text: str,
+        customer_label: str,
+        customer_wa: str | None = None,
+    ) -> Turn:
         st = self.state(chat_key)
         with st.lock:
             st.last_intent = st.last_confidence = st.last_created_order_id = None
             st.customer_wa = customer_wa
-            return self._handle(st, source, text, customer_label)
+            replies = self._handle(st, source, text, customer_label)
+            return Turn(replies, st.last_intent, st.last_confidence, st.last_created_order_id)
 
     def _handle(self, st: ChatState, source: str, text: str, customer_label: str) -> list[str]:
         norm = _norm(text)
@@ -232,12 +253,15 @@ class Conversation:
             # mengembalikan pesanan yang sama (Idempotency-Key), bukan pesanan baru.
             order = self.backend.create_order(
                 draft,
+                source=source,
                 customer_name=draft.get("customerName") or customer_label,
                 customer_wa=st.customer_wa,
                 idempotency_key=st.draft_id or str(uuid.uuid4()),
             )
         except BackendError as exc:
-            log.error("Gagal membuat pesanan: %s %s", exc.code, exc.message)
+            log.error("Gagal membuat pesanan: %s %s %s", exc.status, exc.code, exc.message)
+            if exc.status in (401, 403):
+                log.error("Cek SERVICE_API_KEY bot: harus sama dengan SERVICE_API_KEY di API")
             if exc.transient:
                 return [R.API_DOWN]
             # Ditolak aturan bisnis (menu tidak ada/stok habis/validasi): pesan API sudah

@@ -417,3 +417,40 @@ def test_telegram_order_in_http_mode_gets_clear_message():
     c.handle("tg:99", "telegram", "crispy 2", "TG ••99")
     out = "\n".join(c.handle("tg:99", "telegram", "ya", "TG ••99"))
     assert "Silakan pesan lewat WhatsApp" in out
+
+
+def test_wrong_api_key_keeps_draft_and_hides_raw_error():
+    class BadKey(MockBackend):
+        bad = True
+
+        def create_order(self, draft, **kw):
+            if self.bad:
+                raise BackendError(401, "UNAUTHORIZED", "Token tidak berlaku")
+            return super().create_order(draft, **kw)
+
+    backend = BadKey()
+    c = convo(FakeAI(extract=CRISPY_BUNGKUS), backend)
+    say(c, "crispy 2")
+    out = say(c, "ya")
+    assert "belum* tercatat" in out and "Token tidak berlaku" not in out
+    backend.bad = False
+    assert "Pesanan diterima" in say(c, "ya")  # draf masih ada
+
+
+def test_source_is_passed_to_backend():
+    backend = MockBackend()
+    c = convo(FakeAI(extract=CRISPY_BUNGKUS), backend)
+    c.handle("tg:99", "telegram", "crispy 2", "TG ••99")
+    c.handle("tg:99", "telegram", "ya", "TG ••99")
+    order = next(iter(backend.orders.values()))
+    assert order["body"]["source"] == "telegram" and "customerWa" not in order["body"]
+
+
+def test_handle_turn_returns_log_info_for_that_message():
+    ai = FakeAI(intent={"intent": "pesan", "confidence": 0.81, "outOfScope": False},
+                extract=CRISPY_BUNGKUS)  # fmt: skip
+    c = convo(ai)
+    first = c.handle_turn("wa:6281234568111", "whatsapp", "crispy 2", "WA", "6281234568111")
+    assert first.intent == "pesan" and first.confidence == 0.81 and first.created_order_id is None
+    second = c.handle_turn("wa:6281234568111", "whatsapp", "ya", "WA", "6281234568111")
+    assert second.intent is None and second.created_order_id is not None

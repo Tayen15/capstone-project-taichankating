@@ -97,21 +97,21 @@ Lihat [`.env.example`](.env.example). Semua token/secret hanya di `.env` lokal a
 
 `BACKEND_MODE=http` memakai API utama v2 (`apps/api`) dan sudah diuji ke API yang berjalan (Postgres + seed master):
 
-| Bot                                        | API v2                                                                                                                                                                                         |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ambil menu                                 | `GET /v1/menus` → `data[]`; kategori `Taichan/Minuman/Karbo/Tambahan` dipetakan ke `sate/minuman/pelengkap/add_on` untuk layanan AI                                                            |
-| Konfirmasi YA                              | `POST /v1/orders` dengan `x-api-key`, `Idempotency-Key` = id draf, `source: whatsapp`, `customerWa`, `type` `dine_in/takeaway/gojek_pickup`. Level pedas & sambal dipisah masuk `items[].note` |
-| Balas YA lagi setelah API timeout          | Idempotency-Key sama → API mengembalikan pesanan yang sama, tidak dobel                                                                                                                        |
-| Cek antrean                                | `GET /v1/queue/orders/{id}` (status `queued/processing/ready/...`, `ordersAhead`)                                                                                                              |
-| Riwayat chat                               | `POST /v1/wa/messages` untuk pesan masuk (intent `place_order/ask_menu/check_queue/other` + confidence, `orderId` kalau ada) dan balasan keluar. Matikan dengan `WA_LOG=0`                     |
-| Ditolak aturan bisnis (menu/stok/validasi) | `message` dari API (Bahasa Indonesia) ditampilkan ke pembeli, draf dibuang                                                                                                                     |
-| API mati / 5xx                             | Draf disimpan, pembeli bisa balas YA lagi                                                                                                                                                      |
+| Bot                                                | API v2                                                                                                                                                                                         |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ambil menu                                         | `GET /v1/menus` → `data[]`; kategori `Taichan/Minuman/Karbo/Tambahan` dipetakan ke `sate/minuman/pelengkap/add_on` untuk layanan AI                                                            |
+| Konfirmasi YA                                      | `POST /v1/orders` dengan `x-api-key`, `Idempotency-Key` = id draf, `source: whatsapp`, `customerWa`, `type` `dine_in/takeaway/gojek_pickup`. Level pedas & sambal dipisah masuk `items[].note` |
+| Balas YA lagi setelah API timeout                  | Idempotency-Key sama → API mengembalikan pesanan yang sama, tidak dobel                                                                                                                        |
+| Cek antrean                                        | `GET /v1/queue/orders/{id}` (status `queued/processing/ready/...`, `ordersAhead`)                                                                                                              |
+| Riwayat chat                                       | `POST /v1/wa/messages` untuk pesan masuk (intent `place_order/ask_menu/check_queue/other` + confidence, `orderId` kalau ada) dan balasan keluar. Matikan dengan `WA_LOG=0`                     |
+| Ditolak aturan bisnis (menu/stok/validasi)         | `message` dari API (Bahasa Indonesia) ditampilkan ke pembeli, draf dibuang                                                                                                                     |
+| API mati / 5xx / 401-403 (`SERVICE_API_KEY` salah) | Draf disimpan, pembeli bisa balas YA lagi                                                                                                                                                      |
 
 Menjalankan API lokal **tanpa Docker**: API hanya butuh PostgreSQL (versi 16/17). Pakai Postgres yang di-install biasa (Windows: installer EDB dari postgresql.org) atau database gratis Supabase/Neon, isi `DATABASE_URL` di `.env` root, lalu `bun run db:migrate && bun run db:seed -- --master-only && bun run dev`. Isi `SERVICE_API_KEY` yang sama di `.env` root (API) dan `bot/.env`.
 
 Belum bisa / perlu keputusan tim:
 
 - **Link bayar:** bot belum bisa membuat link bayar karena `POST /v1/orders/{id}/payments` hanya untuk owner/kasir. Hook `Conversation.payment_link` sudah ada; butuh akses bot (`service`) ke pembayaran `gateway` atau endpoint khusus dari Irfan.
-- **Telegram:** API v2 hanya menerima `source: whatsapp` + `customerWa` (62…), jadi di mode `http` pesanan dari Telegram ditolak dengan pesan yang jelas. Telegram tetap bisa dipakai untuk demo dengan `BACKEND_MODE=mock`.
+- **Telegram:** API v2 saat ini hanya menerima `source: whatsapp` + `customerWa` (62…). Bot meneruskan `source` sesuai kanal; di mode `http` pesanan Telegram ditolak dengan pesan yang jelas sampai API mengizinkan `source: telegram`, lalu set `API_ACCEPTS_TELEGRAM=1`. Dengan `BACKEND_MODE=mock` Telegram tetap bisa dipakai untuk demo.
 - State percakapan (draf, pesanan terakhir) masih di memori bot dan hilang saat restart.
 - Deploy (Render, Docker: `bot/Dockerfile`).
