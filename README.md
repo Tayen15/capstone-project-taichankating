@@ -157,7 +157,7 @@ Sumber: [`apps/api/drizzle/0000_taichan_schema.sql`](apps/api/drizzle/0000_taich
 | Nama                   | Peran                  | GitHub                                           |
 | ---------------------- | ---------------------- | ------------------------------------------------ |
 | Rafa Al Razzak (ketua) | Data Science           | [@rafaalrazzak](https://github.com/rafaalrazzak) |
-| Alfath                 | Data Science           |                                                  |
+| Alfath                 | Data Science           | [@Asqara](https://github.com/Asqara)             |
 | Irfan                  | Full-Stack (back-end)  |                                                  |
 | Aurakha                | Full-Stack (front-end) | [@Aurakha](https://github.com/Aurakha)           |
 | Firtiansyah Okta       | Gen AI                 | [@Tayen15](https://github.com/Tayen15)           |
