@@ -25,6 +25,7 @@
     "**/.astro/**",
     "**/drizzle/meta/**",
     "ds/**",
-    "ai/**"
+    "ai/**",
+    "apps/web/**"
   ]
 }

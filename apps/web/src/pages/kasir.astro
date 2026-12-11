@@ -1,0 +1,8 @@
+---
+import StaffLayout from '@/layouts/StaffLayout.astro'
+import { KasirPage } from '@/features/pages'
+---
+
+<StaffLayout title="Kasir">
+  <KasirPage client:only="react" />
+</StaffLayout>

@@ -1,0 +1,10 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro'
+import { AntreanPage } from '@/features/pages'
+---
+
+<BaseLayout title="Pantau Antrean">
+  <div class="min-h-dvh bg-muted/40 px-4 py-6">
+    <AntreanPage client:only="react" />
+  </div>
+</BaseLayout>
