@@ -26,6 +26,7 @@ services:
       dockerfile: apps/api/Dockerfile
     environment:
       DATABASE_URL: postgres://taichan@db:5432/taichan
+      AUTH_SECRET: dev-only-secret-change-me-0123456789abcdef
       CORS_ORIGINS: http://localhost:4321
       RUN_MIGRATIONS: 'true'
     ports:
@@ -33,18 +34,6 @@ services:
     depends_on:
       db:
         condition: service_healthy
-
-  web:
-    profiles: [full]
-    build:
-      context: .
-      dockerfile: apps/web/Dockerfile
-      args:
-        PUBLIC_API_URL: http://localhost:3000
-    ports:
-      - '4321:4321'
-    depends_on:
-      - api
 
   ai:
     profiles: [full]

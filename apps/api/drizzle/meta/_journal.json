@@ -5,8 +5,15 @@
     {
       "idx": 0,
       "version": "7",
-      "when": 1796355422933,
-      "tag": "0000_init",
+      "when": 1796904920490,
+      "tag": "0000_taichan_schema",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796905779954,
+      "tag": "0001_fix_qr_order_queue_counter",
       "breakpoints": true
     }
   ]

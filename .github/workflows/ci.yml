@@ -11,8 +11,17 @@ concurrency:
 
 jobs:
   js:
-    name: Bun (api, web, shared)
+    name: Bun (api, shared)
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -23,10 +32,15 @@ jobs:
       - run: bun run lint
       - run: bun run typecheck
       - run: bun run test
-      - name: OpenAPI sinkron dengan kode
+      - name: Race condition (request paralel di Postgres asli)
+        working-directory: apps/api
+        env:
+          CONCURRENCY_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+        run: bun test test/concurrency.pg.test.ts --timeout 30000
+      - name: Docs API sinkron dengan kode
         run: |
           bun run openapi:export
-          git diff --exit-code docs/openapi.json || (echo "::error::Jalankan 'bun run openapi:export' dan commit docs/openapi.json" && exit 1)
+          git diff --exit-code docs/openapi.json docs/api-reference.md || (echo "::error::Jalankan 'bun run openapi:export' dan commit docs/openapi.json + docs/api-reference.md" && exit 1)
       - run: bun run build
 
   ai:
@@ -59,6 +73,34 @@ jobs:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: bot/requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check . && ruff format --check .
+      - run: pytest -q
+
+  ds-api:
+    name: Python (ds/api)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ds/api
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: ds/api/requirements-dev.txt
       - run: pip install -r requirements-dev.txt
       - run: ruff check . && ruff format --check .
       - run: pytest -q

@@ -1,155 +1,205 @@
 # Kontrak API — Full-Stack, Gen AI, DS (T15)
 
-Status: **disepakati bersama** Irfan (Full-Stack), Firtiansyah (Gen AI), Rafa (DS). Bagian _Definisi angka_, _Data dari DS_, dan _Layanan AI_ sudah final.
+Sumber kebenaran adalah kode. Dokumen ini menjelaskan aturan yang tidak terlihat dari skema saja.
 
-Sumber kebenaran adalah kode. Spesifikasi mesin ada di [`openapi.json`](./openapi.json) (dibuat dari kode, dicek CI). Dokumen ini menjelaskan aturan yang tidak terlihat dari skema saja.
+| Dokumen                                  | Isi                                                              | Dibuat                   |
+| ---------------------------------------- | ---------------------------------------------------------------- | ------------------------ |
+| `GET /docs`                              | Docs interaktif (Scalar): coba request langsung, contoh kode     | otomatis                 |
+| [`openapi.json`](./openapi.json)         | Spesifikasi OpenAPI 3 untuk generator client & Postman           | `bun run openapi:export` |
+| [`api-reference.md`](./api-reference.md) | Referensi semua endpoint (parameter, body, respons, model)       | `bun run openapi:export` |
+| Dokumen ini                              | Aturan lintas tim: auth, error, alur, pembayaran, definisi angka | manual                   |
 
-| Lingkungan | Base URL                | Dokumentasi interaktif          |
-| ---------- | ----------------------- | ------------------------------- |
-| Lokal      | `http://localhost:3000` | `http://localhost:3000/openapi` |
-| Deploy     | isi setelah T38         | `<base>/openapi`                |
+| Lingkungan | Base URL                | Docs                         |
+| ---------- | ----------------------- | ---------------------------- |
+| Lokal      | `http://localhost:3000` | `http://localhost:3000/docs` |
+| Deploy     | isi setelah T38         | `<base>/docs`                |
 
-Semua endpoint bisnis di bawah prefix `/v1`. Perubahan yang merusak klien (hapus field, ganti arti) = prefix baru `/v2`, bukan ubah `/v1`.
+Semua endpoint bisnis di bawah `/v1`. Perubahan yang merusak klien (hapus field, ganti arti) = prefix baru, bukan ubah `/v1`. Versi API ada di `info.version` OpenAPI dan `GET /health`.
+
+## Arsitektur data
+
+- Database = skema SQL `taichan_kating_full.sql` (migrasi `apps/api/drizzle/0000_taichan_schema.sql`), dipakai bersama oleh API, layanan analytics DS (`ds/api`), dan notebook DS.
+- **Semua aturan bisnis ada di fungsi SQL** (`create_order`, `create_qr_order`, `set_order_stage`, `create_payment`, `apply_payment_event`, dll.): harga dari tabel menu, stok dikurangi atomik, nomor antrean berurutan tanpa loncat, urutan tahapan dijaga trigger, pembayaran idempoten. API hanya memanggil fungsi itu (`apps/api/src/db/sql.ts`).
+- **Tidak ada kolom status.** Tahapan disimpan sebagai waktu (`queued_at`, `processing_at`, `ready_at`, `completed_at`, `cancelled_at`); status diturunkan darinya.
 
 ## Aturan umum
 
-- JSON, `camelCase`. Uang = **integer rupiah** (`25000`, bukan `"Rp 25.000"`).
-- Tanggal bisnis = tanggal **WIB** (`Asia/Jakarta`), format `YYYY-MM-DD`. Waktu = ISO 8601 UTC (`2026-12-04T13:14:00.000Z`).
-- Tanpa autentikasi untuk MVP (dipakai di jaringan warung). Jangan taruh data pribadi di query string.
-- Error selalu berbentuk:
+- JSON `camelCase`. Uang = **integer rupiah**. Tanggal bisnis = `YYYY-MM-DD` **WIB**; waktu = ISO 8601 UTC.
+- Satu objek → dikembalikan langsung. Daftar → `{ "data": [...] }`. Daftar berhalaman (`GET /v1/orders`) → `{ "data": [...], "meta": { page, limit, total, totalPages } }`.
+- Setiap respons membawa header `x-request-id` (boleh dikirim klien untuk penelusuran).
+- Klien **tidak pernah** mengirim harga, total, atau nomor antrean; semuanya dihitung database.
+- POST yang tidak boleh dobel menerima header `Idempotency-Key: <uuid>` (`POST /v1/orders`, wajib di `POST /v1/qr/{token}/orders`). Kirim ulang dengan kunci sama → hasil yang sama (200), bukan data baru (201) Kunci yang dipakai ulang oleh pemanggil lain (akun/kanal/perangkat berbeda) → 409 `IDEMPOTENCY_KEY_REUSED`; buat UUID baru per pesanan.
+- **Perubahan bersamaan.** `PATCH /v1/menus/{id}`, `PATCH /v1/tables/{id}`, dan `PATCH /v1/users/{id}` menerima `expectedUpdatedAt` (nilai `updatedAt` saat data dibuka). Kalau sudah diubah orang lain → 409 `STALE_STATE` dengan `details.currentUpdatedAt`; muat ulang lalu ulangi. Tanpa field ini, perubahan terakhir yang menang (perilaku lama). Untuk tahap pesanan pakai `expectedStatus`.
 
-  ```json
-  { "error": { "code": "ORDER_UNPAID", "message": "Pesanan belum lunas. Catat pembayaran dulu." } }
-  ```
+### Autentikasi & role
 
-  `details` opsional, hanya ada kalau ada info tambahan (mis. field yang salah).
+| Pemanggil             | Cara                                                    | Akses                                                                         |
+| --------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Owner                 | `POST /v1/auth/login` → `Authorization: Bearer <token>` | Semua                                                                         |
+| Kasir (`cashier`)     | sama                                                    | Pesanan, tahapan, bayar, checklist, stok (baca), rekap harian, cek pembayaran |
+| Bot WhatsApp/Telegram | header `x-api-key: <SERVICE_API_KEY>`                   | Buat pesanan `source=whatsapp`, lihat pesanan, log pesan WA                   |
+| Publik                | –                                                       | Menu, layar & posisi antrean, pesan via QR meja, webhook gateway              |
 
-| HTTP | `code`                             | Kapan                                                            |
-| ---- | ---------------------------------- | ---------------------------------------------------------------- |
-| 400  | `BAD_REQUEST`                      | Body bukan JSON                                                  |
-| 404  | `NOT_FOUND`                        | Data/route tidak ada                                             |
-| 409  | `MENU_EXISTS`                      | ID menu sudah dipakai                                            |
-| 409  | `INVALID_STATUS_TRANSITION`        | Lompat status yang tidak boleh                                   |
-| 409  | `ORDER_UNPAID`                     | Ubah ke `selesai` padahal belum lunas                            |
-| 409  | `ORDER_CANCELLED` / `ALREADY_PAID` | Catat bayar untuk pesanan batal / sudah lunas                    |
-| 409  | `NOT_TAKEAWAY`                     | Checklist bumbu untuk pesanan makan di tempat                    |
-| 422  | `VALIDATION`                       | Body/query tidak sesuai skema. `details` = `[{ path, message }]` |
-| 422  | `MENU_UNAVAILABLE`                 | Menu tidak ada / tidak aktif. `details.menuIds`                  |
-| 422  | `INVALID_RANGE` / `RANGE_TOO_LONG` | Rentang laporan salah / lebih dari 366 hari                      |
-| 500  | `INTERNAL`                         | Bug server                                                       |
+- Token berlaku `AUTH_TOKEN_TTL_HOURS` (default 12 jam). Setiap request mengecek ulang akun di database: akun dinonaktifkan, role diubah, atau password diganti **langsung** mencabut token lama.
+- Login: pesan error sama untuk username/password salah; dibatasi 5 gagal per akun per 5 menit & 20 per IP per menit.
+- Otorisasi dicek **sebelum** validasi body: klien tanpa hak selalu mendapat 401/403, bukan 422.
+- `AUTH_REQUIRED=false` hanya untuk dev lokal dan ditolak saat `NODE_ENV=production`.
 
-Klien cukup menampilkan `message` (sudah Bahasa Indonesia) dan bercabang dengan `code`, bukan dengan teks.
+### Error
 
-## Endpoint
-
-| Method | Path                        | operationId             | Dipakai oleh                                                         |
-| ------ | --------------------------- | ----------------------- | -------------------------------------------------------------------- |
-| GET    | `/health`                   | getHealth               | Deploy healthcheck. 503 kalau DB mati                                |
-| GET    | `/v1/menus`                 | listMenus               | Kasir, bot, DS. `?category=sate`, `?includeInactive=true`            |
-| POST   | `/v1/menus`                 | createMenu              | Owner                                                                |
-| PATCH  | `/v1/menus/{id}`            | updateMenu              | Owner: harga, nama, aktif/nonaktif                                   |
-| GET    | `/v1/orders`                | listOrders              | Dapur. `?date=2026-12-04&status=antre&status=diproses`, urut FIFO    |
-| POST   | `/v1/orders`                | createOrder             | Kasir, bot Telegram/WA                                               |
-| GET    | `/v1/orders/{id}`           | getOrder                | Semua                                                                |
-| PATCH  | `/v1/orders/{id}/status`    | updateOrderStatus       | Dapur                                                                |
-| POST   | `/v1/orders/{id}/payments`  | recordPayment           | Kasir/dapur                                                          |
-| PATCH  | `/v1/orders/{id}/checklist` | updateTakeawayChecklist | Dapur (bungkus/pickup)                                               |
-| GET    | `/v1/queue/board`           | getQueueBoard           | Layar TV                                                             |
-| GET    | `/v1/queue/{id}`            | getQueueTicket          | Pembeli, bot (`ordersAhead`)                                         |
-| GET    | `/v1/reports/daily`         | getDailyReport          | Rekap harian (T36). `?date=` default hari ini                        |
-| GET    | `/v1/reports/summary`       | getSalesSummary         | Dasbor (T37). `?from=&to=` default 30 hari terakhir yang ada datanya |
-
-Bentuk field lengkap: lihat `components.schemas` di `openapi.json` (`Order`, `OrderCreate`, `QueueTicket`, `DailyReport`, `SalesSummary`, dst.).
-
-## Pesanan
-
-### Membuat pesanan
-
-```http
-POST /v1/orders
-Content-Type: application/json
-
+```json
 {
-  "customerName": "Raka / Meja 04",
-  "source": "kasir",
-  "type": "makan_di_tempat",
-  "items": [
-    { "menuId": "M04", "quantity": 2, "spiceLevel": "pedas", "sambalDipisah": true },
-    { "menuId": "M07", "quantity": 2 }
-  ],
-  "payment": { "method": "qris" }
+  "error": {
+    "code": "STALE_STATE",
+    "message": "Pesanan sudah diubah pengguna lain (tahap sekarang: processing)",
+    "requestId": "…"
+  }
 }
 ```
 
-- Harga diambil dari database, **bukan** dari klien. Klien tidak mengirim harga atau total.
-- `source` default `kasir`. Bot wajib mengisi `telegram` atau `whatsapp`.
-- `spiceLevel` hanya untuk menu kategori `sate`; default `sedang`.
-- `payment` diisi kalau langsung bayar; kosong = `belum_bayar`.
-- Respons `201` berisi `Order` lengkap, termasuk `queueNumber` (mulai dari 1 tiap tanggal bisnis) dan `code` (`TK-20261204-007`).
-- Nomor antrean aman dari tabrakan walau dua kasir/bot membuat pesanan bersamaan.
+Klien bercabang dengan `code` dan menampilkan `message` (Bahasa Indonesia). `details` opsional.
 
-### Alur status
+| HTTP | `code`                                                                                                                              | Kapan                                                                                                                                   |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| 400  | `BAD_REQUEST`                                                                                                                       | Body bukan JSON / webhook tanpa `orderReference`                                                                                        |
+| 401  | `UNAUTHORIZED`, `INVALID_CREDENTIALS`                                                                                               | Belum login / token tidak berlaku / login salah                                                                                         |
+| 403  | `FORBIDDEN`                                                                                                                         | Role tidak punya akses (bot hanya `source=whatsapp`)                                                                                    |
+| 404  | `NOT_FOUND`, `TABLE_NOT_FOUND`                                                                                                      | Data/route tidak ada; QR meja tidak valid/nonaktif                                                                                      |
+| 409  | `RULE_VIOLATION`                                                                                                                    | Aturan tahapan/stok dari database (pesan menjelaskan, mis. "Pesanan belum lunas, tidak bisa diselesaikan", "Stok Nasi tidak mencukupi") |
+| 409  | `STALE_STATE`                                                                                                                       | `expectedStatus`/`expectedUpdatedAt` tidak cocok: data sudah diubah orang lain                                                          |
+| 409  | `IDEMPOTENCY_KEY_REUSED`, `STOCK_BELOW_SOLD`, `LAST_OWNER`                                                                          | Kunci idempoten milik pemanggil lain; stok awal di bawah porsi terjual; owner aktif terakhir tidak boleh diturunkan/dinonaktifkan       |
+| 409  | `CONFLICT`, `ALREADY_PAID`, `USERNAME_TAKEN`, `MENU_EXISTS`, `TABLE_EXISTS`, `NOT_TAKEAWAY`, `SELF_LOCKOUT`, `NOT_AWAITING_PAYMENT` | Bentrok data                                                                                                                            |
+| 413  | `PAYLOAD_TOO_LARGE`                                                                                                                 | Webhook > 64 KB                                                                                                                         |
+| 422  | `VALIDATION`                                                                                                                        | Body/query/param tidak sesuai skema. `details = [{ path, message }]`                                                                    |
+| 422  | `INVALID_INPUT`, `WHATSAPP_REQUIRED`, `REASON_REQUIRED`, `INVALID_RANGE`, `RANGE_TOO_LONG`, `WRONG_PASSWORD`                        | Input ditolak aturan bisnis                                                                                                             |
+| 429  | `RATE_LIMITED`                                                                                                                      | Terlalu sering. Header `retry-after` (detik)                                                                                            |
+| 502  | `GATEWAY_ERROR`, `GATEWAY_UNREACHABLE`, `GATEWAY_BAD_RESPONSE`                                                                      | Ngonlenin gagal/tidak bisa dihubungi                                                                                                    |
+| 503  | `GATEWAY_NOT_CONFIGURED`, `RETRY`, `TIMEOUT`                                                                                        | Konfigurasi gateway belum ada / DB sibuk                                                                                                |
+| 500  | `INTERNAL`                                                                                                                          | Bug server (sebutkan `requestId` saat lapor)                                                                                            |
+
+## Pesanan
+
+### Status
 
 ```text
-antre ──► diproses ──► siap ──► selesai
-  │           │
-  └───────────┴──► dibatalkan
+QR meja:      awaiting_payment ──(lunas)──► queued ─► processing ─► ready ─► completed
+Kasir / bot:  queued (langsung dapat nomor) ─► processing ─► ready ─► completed
+Batal:        dari awaiting_payment / queued / processing, hanya kalau BELUM lunas, wajib alasan
 ```
 
-- Hanya maju satu langkah, kecuali batal (dari `antre` atau `diproses`).
-- `selesai` butuh `paymentStatus = lunas`.
-- `ordersAhead` di tiket = pesanan `antre`/`diproses` hari yang sama dengan nomor lebih kecil.
+- Ubah tahap: `POST /v1/orders/{id}/stage { stage, expectedStatus?, reason? }` dengan `stage` ∈ `processing | ready | completed | cancelled`. Klik ulang tahap yang sama aman (tidak mengubah apa-apa).
+- `completed` butuh pembayaran lunas. Pesanan yang sudah `ready` tidak bisa dibatalkan.
+- Kirim `expectedStatus` (status yang terlihat di layar) supaya dua karyawan tidak saling menimpa → 409 `STALE_STATE`.
+
+### Membuat pesanan (kasir & bot)
+
+```jsonc
+// POST /v1/orders            Authorization: Bearer …   Idempotency-Key: 3f0c…
+{
+  "customerName": "Budi",
+  "source": "cashier", // cashier | whatsapp (QR meja lewat /v1/qr)
+  "type": "takeaway", // dine_in | takeaway | gojek_pickup
+  "items": [
+    {
+      "menuId": "01a036dd-3998-73b8-a687-7991815ef6d1",
+      "quantity": 2,
+      "note": "pedas, sambal pisah",
+    },
+    { "menuName": "Jeruk", "quantity": 1 }, // bot boleh pakai nama menu persis
+  ],
+  "customerWa": "6281234567890", // wajib kalau source = whatsapp
+  "payment": { "method": "cash" }, // opsional: langsung lunas (cash | qris_manual)
+}
+// 201 → Order lengkap: queueNumber, status, totalAmount, items (harga snapshot), payments, condiments
+```
+
+Pesanan `takeaway`/`gojek_pickup` otomatis mendapat checklist pelengkap aktif (`condiments`), dicentang lewat `PATCH /v1/orders/{id}/condiments/{condimentId} { packed }`.
+
+### Pembayaran
+
+| Metode                            | Cara                                                                           | Lunas                         |
+| --------------------------------- | ------------------------------------------------------------------------------ | ----------------------------- |
+| `cash`, `qris_manual`             | `POST /v1/orders/{id}/payments { method }` atau `payment` saat membuat pesanan | Langsung (dikonfirmasi kasir) |
+| `gateway` (QRIS online Ngonlenin) | `POST /v1/orders/{id}/payments { method: "gateway" }` atau otomatis di QR meja | Setelah dikonfirmasi gateway  |
+
+Nominal selalu = total pesanan. `POST …/payments { method: "gateway" }` yang dikirim berkali-kali (klik dobel, retry, kasir + pembeli) mengembalikan **QRIS yang sama** selama masih menunggu dan berlaku > 1 menit; QRIS baru hanya dibuat kalau yang lama kedaluwarsa/gagal. Pembayaran tunai/QRIS manual dobel → yang pertama lunas, sisanya 409 `ALREADY_PAID`. Maksimal satu pembayaran lunas per pesanan; pembayaran ganda/terlambat untuk pesanan yang batal atau sudah lunas ditandai `refund_required` dan muncul di `GET /v1/payments/issues` (owner menandai selesai lewat `POST /v1/payments/{id}/refund`).
+
+## QR meja (pesan mandiri, tanpa login)
+
+1. Pembeli scan QR → web membuka `/meja/<qrToken>` → `GET /v1/qr/{qrToken}` (meja + menu).
+2. Web membuat `x-guest-token` (UUID, simpan di `localStorage`) dan `Idempotency-Key` baru per tombol "Pesan".
+3. `POST /v1/qr/{qrToken}/orders` → pesanan `awaiting_payment` + `payment.qrContent` (render jadi QRIS) / `paymentUrl`.
+4. Setelah lunas, pesanan otomatis dapat nomor antrean (urutan = urutan bayar). Pantau lewat `GET /v1/queue/orders/{id}` atau `GET /v1/qr/orders` (header `x-guest-token`).
+5. QRIS kedaluwarsa → `POST /v1/qr/orders/{id}/payment` (hanya perangkat pemilik).
+
+Pengaman: token QR acak 32 hex (owner bisa `rotate-qr` kalau foto QR disalahgunakan), maksimal `QR_MAX_PENDING_PER_TABLE` pesanan belum dibayar per meja, pesanan tak dibayar dibatalkan otomatis setelah `QR_CHECKOUT_TTL_MINUTES`, rate limit per IP & per meja.
+
+## Payment gateway Ngonlenin & webhook
+
+Referensi: <https://api.ngonlenin.id/docs>. API memakai endpoint merchant (`Authorization: Bearer NGONLENIN_API_KEY`):
+
+| Aksi       | Endpoint Ngonlenin                                                                                                                                         |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Buat QRIS  | `POST /merchants/{NGONLENIN_MERCHANT_ID}/external/payments/` body `{ orderReference, amount: "23000", method: "qris", customer: { name, email, phone? } }` |
+| Cek status | `GET /merchants/{NGONLENIN_MERCHANT_ID}/external/payments/{orderReference}`                                                                                |
+
+`orderReference` = `payments.payment_id` kita (dibuat di database **sebelum** memanggil Ngonlenin, jadi webhook secepat apa pun selalu menemukan barisnya).
+
+**Setup webhook:** dashboard Ngonlenin → Webhooks → Endpoints → URL `https://<api>/v1/webhooks/ngonlenin`, event `payment.paid` dan `payment.expired`. Simpan secret ke `NGONLENIN_WEBHOOK_SECRET`. Saat rotasi secret (24 jam), isi secret baru di `NGONLENIN_WEBHOOK_SECRET_NEXT`; header `x-ngonlenin-signature-next` ikut diterima.
+
+**Keamanan webhook (berlapis):**
+
+1. Tanda tangan HMAC-SHA256 `x-ngonlenin-signature` diverifikasi dengan perbandingan waktu-konstan (format hex/base64, `sha256=`, atau `t=…,v1=…` dengan toleransi 5 menit).
+2. **Status lunas tidak pernah diambil dari isi webhook.** Webhook hanya pemicu; API selalu menanyakan status ke `GET …/external/payments/{orderReference}` dengan API key merchant, lalu menerapkannya. Webhook palsu tidak bisa membuat pesanan lunas.
+3. Hanya `orderReference` milik pembayaran gateway kita yang diproses; ref asing dan tanda tangan salah dicatat (`GET /v1/payments/issues`), tidak mengubah apa pun, dan tidak memicu panggilan keluar.
+4. Penerapan lewat fungsi SQL `apply_payment_event`: idempoten (webhook dobel / retry diproses sekali), nominal dicek (`amount_mismatch` tidak diterapkan), urutan terbalik (`expired` setelah `paid`) tidak menimpa, bayar setelah batal → `refund_required`.
+5. Payload maks 64 KB, rate limit per IP, balasan 200 untuk event yang diterima (termasuk duplikat), 503 kalau Ngonlenin tidak bisa dihubungi (Ngonlenin mengirim ulang).
+
+**Cadangan:** job tiap 60 detik membatalkan checkout QR basi dan mengecek ulang QRIS yang masih menunggu; kasir bisa menekan "Cek pembayaran" (`POST /v1/payments/{id}/sync`).
+
+**Dev:** `PAYMENT_PROVIDER=mock` membuat QRIS palsu dan route `POST /v1/payments/mock/{ref}/pay` untuk simulasi bayar. Provider mock ditolak di production.
 
 ## Definisi angka
 
-Dipakai sama persis oleh notebook DS (`ds/`), endpoint laporan, halaman Rekap, dan Dasbor. Test API memastikan hasil endpoint sama dengan `ds/output/*.csv` untuk setiap hari data.
+Dipakai sama persis oleh `GET /v1/reports/*`, view SQL `v_daily_sales` / `v_menu_sales_daily`, layanan analytics `ds/api`, dan notebook DS. Test API memastikan hasil endpoint sama dengan view di 2.600 pesanan dummy.
 
 | Angka               | Definisi                                                                                                         |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Pesanan dihitung    | `status ≠ dibatalkan` **dan** `paymentStatus = lunas`                                                            |
-| Omzet               | Σ `totalPrice` pesanan dihitung                                                                                  |
-| Rata-rata transaksi | Omzet ÷ pesanan dihitung (dibulatkan)                                                                            |
-| Porsi menu          | Σ `quantity` item dari pesanan dihitung                                                                          |
-| Jam                 | Jam WIB dari `createdAt`                                                                                         |
-| Tanggal             | `businessDate` (tanggal WIB saat pesanan dibuat)                                                                 |
+| Transaksi           | Pesanan `cancelled_at` kosong **dan** punya pembayaran `paid_at` terisi yang tidak `refund_required`             |
+| Omzet               | Σ `payments.amount` transaksi                                                                                    |
+| Rata-rata transaksi | Omzet ÷ transaksi (dibulatkan)                                                                                   |
+| Porsi menu          | Σ `order_items.quantity` dari transaksi                                                                          |
+| Tanggal / jam       | `business_date` (WIB) / jam WIB dari `created_at`                                                                |
 | Pertumbuhan omzet   | (omzet periode − omzet periode sebelumnya yang sama panjang) ÷ omzet sebelumnya × 100; `null` kalau sebelumnya 0 |
 
-Belum bayar dan batal ditampilkan terpisah (`unpaidOrders`, `cancelledOrders`), tidak masuk omzet.
+Menunggu bayar dan batal ditampilkan terpisah (`awaitingPaymentOrders`, `cancelledOrders`), tidak masuk omzet.
 
-## Data dari DS
+## Data
 
-Bagian ini sudah final dari sisi DS. Selama aplikasi belum dipakai di warung, data penjualan adalah data sintetis dari `ds/generate_data.py`. Begitu ada transaksi nyata, sumber kebenaran pindah ke database lewat endpoint laporan; nama kolom dan definisi angka tetap sama.
+- Skema & fungsi: `apps/api/drizzle/*.sql`. Seed: `apps/api/seed/01_master.sql` (kategori, 14 menu, pelengkap, 8 meja, akun uji) dan `02_dummy.sql` (2.600 pesanan dummy 1 Sep – 23 Nov 2026). `bun run db:seed` hanya memuat dummy kalau tabel `orders` kosong; `--master-only` untuk production.
+- Akun uji seed: `owner`, `kasir1`, `kasir2`, password `kating123` — **hanya dev/demo**, ganti sebelum dipakai sungguhan.
+- Analitik lanjutan (insight, matriks menu, perkiraan omzet, dll.): layanan `ds/api`, lihat [`ds/api/README.md`](../ds/api/README.md).
 
-| File                               | Dipakai oleh                                 | Isi                                                                            |
-| ---------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------ |
-| `ds/data/menus.csv`                | Seed API, katalog awal Gen AI                | `menu_id`, `menu_name`, `category`, `price`, `is_active`                       |
-| `ds/data/orders.csv`               | Seed API                                     | Pesanan; sengaja berisi masalah data untuk latihan cleaning (lihat dictionary) |
-| `ds/data/order_details.csv`        | Seed API                                     | Item per pesanan                                                               |
-| `ds/data/payments.csv`             | Seed API                                     | Pembayaran lunas                                                               |
-| `ds/output/rekap_harian.csv`       | Test API, acuan Rekap (T36) dan Dasbor (T37) | `tanggal`, `pesanan`, `penjualan`, `rata_rata_transaksi`                       |
-| `ds/output/penjualan_per_menu.csv` | Test API                                     | Porsi dan penjualan per menu                                                   |
-| `ds/output/pesanan_per_jam.csv`    | Test API                                     | Rata-rata pesanan per jam                                                      |
+## Bot WhatsApp / Telegram (T35)
 
-- Kolom lengkap: [`ds/data/DATA_DICTIONARY.md`](../ds/data/DATA_DICTIONARY.md). Mengubah nama kolom = perubahan kontrak.
-- Tim Gen AI mengambil daftar menu dari `GET /v1/menus` saat runtime. `menus.csv` hanya untuk melatih atau menguji model tanpa API.
-- Usulan: dataset chat berlabel intent (T24) dan FAQ disimpan di `ai/data/`, dengan label intent sesuai daftar di bagian _Layanan AI_. Tim Gen AI yang memutuskan.
-
-## Bot Telegram / WhatsApp (T35)
-
-Bot adalah klien biasa dari API ini. Bot **tidak** menulis ke database langsung. Kode: [`bot/`](../bot/README.md).
+Bot adalah klien biasa dari API ini dengan `x-api-key`. Bot **tidak** menulis ke database langsung. Kode: [`bot/`](../bot/README.md).
 
 ```text
-chat pembeli ─► bot ─► layanan AI (/v1/intent, /v1/extract-order)
-                  │
-                  └──► API: GET /v1/menus, POST /v1/orders (source=whatsapp|telegram), GET /v1/queue/{id}
+chat pembeli ─▶ bot ─▶ layanan AI (/v1/intent, /v1/extract-order)
+                 │
+                 └─▶ API: GET /v1/menus, POST /v1/orders (source=whatsapp|telegram), GET /v1/queue/orders/{id},
+                          POST /v1/wa/messages (log + intent)
 ```
 
 1. Ambil menu aktif dari `GET /v1/menus` (cache ±5 menit), kirim ke layanan AI sebagai katalog.
-2. Kalau intent `pesan`, ekstrak item → tampilkan ringkasan ke pembeli → setelah pembeli konfirmasi, `POST /v1/orders`.
-3. Balas dengan nomor antrean dan link `https://<web>/antrean?order=<id>`.
-4. Kalau API membalas `422 MENU_UNAVAILABLE`, tawarkan menu lain dari `details.menuIds`.
+2. Intent pesan → ekstrak item → ringkasan ke pembeli → setelah konfirmasi, `POST /v1/orders` dengan `source: "whatsapp"`, `customerWa`, dan `Idempotency-Key`. Item boleh memakai `menuName`.
+3. Balas nomor antrean dan link `https://<web>/antrean?order=<id>`.
+4. Menu tidak ditemukan → 422 `INVALID_INPUT` dengan nama menunya di `message`.
+5. Catat pesan masuk/keluar ke `POST /v1/wa/messages` (idempoten per `waMessageId`). Intent: `ask_menu | place_order | check_queue | other`.
 
 ## Layanan AI (`ai/`, T30–T31)
+
+> **Catatan migrasi API v2:** skema layanan AI di bawah masih memakai nilai lama (`type: "bungkus"`, id menu `M04`). Sampai `ai/` diperbarui, bot memetakan hasilnya ke kode API v2 (`takeaway`, `dine_in`, `gojek_pickup`) dan memakai `menuName` / UUID dari `GET /v1/menus`.
 
 FastAPI terpisah, port `8000`. Spesifikasi otomatis di `/docs` (Swagger) dan `/openapi.json`. Skema Pydantic ada di `ai/app/schemas.py`.
 
@@ -195,10 +245,8 @@ Aturan:
 
 ## Klien yang dibuat dari kontrak
 
-| Bahasa               | Cara                                                                                                                   |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| TypeScript (web)     | Eden Treaty: `treaty<App>(url)` di `apps/web/src/lib/api.ts`. Tipe ikut berubah saat kode API berubah, tanpa generate. |
-| Python (bot, AI, DS) | `pipx run openapi-python-client generate --path docs/openapi.json` atau cukup `httpx` + skema di atas                  |
-| Lainnya              | Import `docs/openapi.json` ke Postman / Bruno / Insomnia                                                               |
-
-Setiap perubahan endpoint: ubah kode → `bun run openapi:export` → commit `docs/openapi.json` di PR yang sama. CI gagal kalau file ini tidak sinkron.
+| Bahasa               | Cara                                                                                                                        |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| TypeScript           | Eden Treaty `treaty<App>(url)` (`import type { App } from '@taichan/api'`), atau `npx openapi-typescript docs/openapi.json` |
+| Python (bot, AI, DS) | `openapi-python-client generate --path docs/openapi.json`                                                                   |
+| Manual / Postman     | Import `docs/openapi.json`, atau coba langsung di `GET /docs`                                                               |

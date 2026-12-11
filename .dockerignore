@@ -10,6 +10,9 @@
 .env.*
 !.env.example
 docs
-ds/output
-ds/*.ipynb
+ds
 **/*.log
+apps/api/test
+deploy
+dist
+.db-backup

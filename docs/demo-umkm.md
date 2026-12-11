@@ -12,7 +12,7 @@ Panduan demo aplikasi ke owner dan karyawan Taichan Kating, beserta lembar untuk
 
 - [ ] Aplikasi bisa dibuka dari HP. Pilihannya:
   - versi deploy (T38), atau
-  - laptop di jaringan yang sama: `bun run dev` lalu buka `http://<ip-laptop>:4321`.
+  - laptop di jaringan yang sama: `bun run dev` (API + docs di `http://<ip-laptop>:3000/docs`), front-end dijalankan dari repo front-end.
 - [ ] Database di-reset dan diisi menu saja: `bun run --filter @taichan/api db:seed -- --menus-only`, supaya antrean demo mulai dari nomor 1.
 - [ ] Siapkan database kedua (atau reset ulang) berisi data sintetis lengkap untuk menunjukkan Rekap dan Dasbor.
 - [ ] Siapkan 2 HP dan 1 laptop: HP kasir, laptop dapur/layar, HP pembeli.
@@ -68,5 +68,5 @@ Jawaban pertanyaan owner:
 ## Setelah demo
 
 - [ ] Salin feedback ke issue GitHub, satu issue per masalah, label sesuai scope (`web`, `api`, `ds`, `ai`).
-- [ ] Ubah asumsi di `ds/generate_data.py` kalau owner memberi angka nyata (jam ramai, jumlah pesanan, menu terlaris, porsi WhatsApp), lalu jalankan ulang skrip dan notebook.
+- [ ] Kalau owner memberi angka nyata (jam ramai, jumlah pesanan, menu terlaris, porsi WhatsApp), bandingkan dengan notebook `ds/` dan endpoint `ds/api`.
 - [ ] Tulis ringkasan demo untuk laporan akhir.

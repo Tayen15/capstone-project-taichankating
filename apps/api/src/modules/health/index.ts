@@ -1,8 +1,15 @@
 import { sql } from 'drizzle-orm'
 import { Elysia, t } from 'elysia'
-import type { Database } from '../../db/client.ts'
+import type { AppContext } from '../../context.ts'
 
-export const healthModule = (db: Database) =>
+const Health = t.Object({
+  status: t.Union([t.Literal('ok'), t.Literal('degraded')]),
+  db: t.Boolean(),
+  paymentProvider: t.String({ examples: ['ngonlenin'] }),
+  version: t.String(),
+})
+
+export const healthModule = ({ db, gateway }: AppContext, version: string) =>
   new Elysia({ name: 'module.health', detail: { tags: ['Sistem'] } }).get(
     '/health',
     async ({ set }) => {
@@ -11,16 +18,18 @@ export const healthModule = (db: Database) =>
         .then(() => true)
         .catch(() => false)
       if (!dbUp) set.status = 503
-      return { status: dbUp ? ('ok' as const) : ('degraded' as const), db: dbUp }
+      return {
+        status: dbUp ? ('ok' as const) : ('degraded' as const),
+        db: dbUp,
+        paymentProvider: gateway.provider,
+        version,
+      }
     },
     {
-      response: {
-        200: t.Object({ status: t.Literal('ok'), db: t.Boolean() }),
-        503: t.Object({ status: t.Literal('degraded'), db: t.Boolean() }),
-      },
+      response: { 200: Health, 503: Health },
       detail: {
         operationId: 'getHealth',
-        summary: 'Cek kesehatan API dan koneksi database (untuk healthcheck deploy)',
+        summary: 'Cek kesehatan API dan koneksi database (healthcheck deploy)',
       },
     },
   )

@@ -1,292 +1,387 @@
 import {
-  ACTIVE_QUEUE_STATUSES,
-  canTransition,
+  deriveOrderStatus,
+  derivePaymentStatus,
   isTakeaway,
-  ORDER_STATUS_LABEL,
+  type OrderStage,
   type OrderStatus,
+  type OrderType,
   type PaymentMethod,
+  type StaffOrderSource,
   toBusinessDate,
 } from '@taichan/shared'
-import { and, asc, count, eq, inArray, lt, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  ilike,
+  inArray,
+  isNotNull,
+  isNull,
+  or,
+  type SQL,
+  sql,
+} from 'drizzle-orm'
 import type { Database } from '../../db/client.ts'
-import { menus, orderItems, orders, payments, type TakeawayChecklist } from '../../db/schema.ts'
-import { AppError, notFound } from '../../lib/errors.ts'
-import type { OrderCreateInput, OrderDto } from './model.ts'
+import {
+  condiments,
+  diningTables,
+  menuCategories,
+  menus,
+  orderCondimentChecks,
+  orderItems,
+  orders,
+  payments,
+} from '../../db/schema.ts'
+import * as fn from '../../db/sql.ts'
+import { AppError, fromPgError, notFound } from '../../lib/errors.ts'
+import { iso, pageMeta } from '../../lib/schema.ts'
+import type { OrderCreateDto, OrderDto, OrderListQueryDto, PaymentDto } from './model.ts'
 
-type OrderRow = typeof orders.$inferSelect & {
-  items: (typeof orderItems.$inferSelect)[]
-  payment: typeof payments.$inferSelect | null
-}
+type OrderRow = typeof orders.$inferSelect
 
-function toDto(row: OrderRow): OrderDto {
+export function toPaymentDto(p: typeof payments.$inferSelect): PaymentDto {
   return {
-    id: row.id,
-    code: row.code,
-    businessDate: row.businessDate,
-    queueNumber: row.queueNumber,
-    customerName: row.customerName,
-    source: row.source,
-    type: row.type,
-    status: row.status,
-    paymentStatus: row.paymentStatus,
-    totalPrice: row.totalPrice,
-    note: row.note,
-    takeawayChecklist: row.takeawayChecklist ?? null,
-    items: row.items.map((item) => ({
-      menuId: item.menuId,
-      menuName: item.menuName,
-      quantity: item.quantity,
-      price: item.price,
-      subtotal: item.subtotal,
-      spiceLevel: item.spiceLevel,
-      sambalDipisah: item.sambalDipisah,
-      note: item.note,
-    })),
-    payment: row.payment
-      ? {
-          method: row.payment.method,
-          amount: row.payment.amount,
-          reference: row.payment.reference,
-          paidAt: row.payment.paidAt.toISOString(),
-        }
-      : null,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
+    id: p.paymentId,
+    method: p.method as PaymentMethod,
+    status: derivePaymentStatus(p),
+    amount: p.amount,
+    paymentUrl: p.paymentUrl,
+    qrContent: p.qrContent,
+    expiresAt: iso(p.expiresAt),
+    createdAt: p.createdAt.toISOString(),
+    paidAt: iso(p.paidAt),
   }
 }
 
-const withRelations = {
-  items: { orderBy: [asc(orderItems.id)] },
-  payment: true as const,
-}
-
-export function formatOrderCode(businessDate: string, queueNumber: number): string {
-  return `TK-${businessDate.replaceAll('-', '')}-${String(queueNumber).padStart(3, '0')}`
+/** Muat pesanan lengkap (item, pembayaran, checklist) dalam 4 query, urutan sesuai `ids`. */
+export async function loadOrders(db: Database, ids: string[]): Promise<OrderDto[]> {
+  if (ids.length === 0) return []
+  const [rows, items, pays, checks] = await Promise.all([
+    db
+      .select({ order: orders, tableCode: diningTables.tableCode })
+      .from(orders)
+      .leftJoin(diningTables, eq(diningTables.tableId, orders.tableId))
+      .where(inArray(orders.orderId, ids)),
+    db
+      .select({
+        id: orderItems.orderItemId,
+        orderId: orderItems.orderId,
+        menuId: orderItems.menuId,
+        menuName: menus.name,
+        category: menuCategories.name,
+        quantity: orderItems.quantity,
+        unitPrice: orderItems.unitPrice,
+        subtotal: orderItems.subtotal,
+        note: orderItems.note,
+      })
+      .from(orderItems)
+      .innerJoin(menus, eq(menus.menuId, orderItems.menuId))
+      .innerJoin(menuCategories, eq(menuCategories.categoryId, menus.categoryId))
+      .where(inArray(orderItems.orderId, ids))
+      .orderBy(asc(orderItems.createdAt), asc(orderItems.orderItemId)),
+    db
+      .select()
+      .from(payments)
+      .where(inArray(payments.orderId, ids))
+      .orderBy(desc(payments.createdAt)),
+    db
+      .select({
+        orderId: orderCondimentChecks.orderId,
+        condimentId: orderCondimentChecks.condimentId,
+        name: condiments.name,
+        packedAt: orderCondimentChecks.packedAt,
+      })
+      .from(orderCondimentChecks)
+      .innerJoin(condiments, eq(condiments.condimentId, orderCondimentChecks.condimentId))
+      .where(inArray(orderCondimentChecks.orderId, ids))
+      .orderBy(asc(condiments.name)),
+  ])
+  const byId = new Map(rows.map((r) => [r.order.orderId, r]))
+  return ids.flatMap((id) => {
+    const r = byId.get(id)
+    if (!r) return []
+    const o = r.order
+    const orderPays = pays.filter((p) => p.orderId === id)
+    return [
+      {
+        id: o.orderId,
+        businessDate: o.businessDate,
+        queueNumber: o.queueNumber,
+        status: deriveOrderStatus(o),
+        customerName: o.customerName,
+        customerWa: o.customerWa,
+        source: o.orderSource as OrderDto['source'],
+        type: o.orderType as OrderType,
+        totalAmount: o.totalAmount,
+        notes: o.notes,
+        table: o.tableId && r.tableCode ? { id: o.tableId, code: r.tableCode } : null,
+        createdBy: o.createdBy,
+        createdAt: o.createdAt.toISOString(),
+        queuedAt: iso(o.queuedAt),
+        processingAt: iso(o.processingAt),
+        readyAt: iso(o.readyAt),
+        completedAt: iso(o.completedAt),
+        cancelledAt: iso(o.cancelledAt),
+        cancelReason: o.cancelReason,
+        paid: orderPays.some((p) => p.paidAt && !p.refundRequiredAt),
+        items: items
+          .filter((i) => i.orderId === id)
+          .map(({ orderId: _o, subtotal, ...i }) => ({
+            ...i,
+            subtotal: subtotal ?? i.quantity * i.unitPrice,
+          })),
+        payments: orderPays.map(toPaymentDto),
+        condiments: checks
+          .filter((c) => c.orderId === id)
+          .map((c) => ({ condimentId: c.condimentId, name: c.name, packedAt: iso(c.packedAt) })),
+      },
+    ]
+  })
 }
 
 export async function getOrder(db: Database, id: string): Promise<OrderDto> {
-  const row = await db.query.orders.findFirst({ where: eq(orders.id, id), with: withRelations })
-  if (!row) throw notFound('Pesanan')
-  return toDto(row)
+  const [order] = await loadOrders(db, [id])
+  if (!order) throw notFound('Pesanan')
+  return order
 }
 
-export async function listOrders(
-  db: Database,
-  query: { date?: string; status?: OrderStatus | OrderStatus[] },
-): Promise<OrderDto[]> {
+/** Kondisi SQL untuk status turunan (sama dengan `deriveOrderStatus`). */
+export function statusCondition(status: OrderStatus): SQL {
+  switch (status) {
+    case 'awaiting_payment':
+      return and(isNull(orders.queuedAt), isNull(orders.cancelledAt))!
+    case 'queued':
+      return and(
+        isNotNull(orders.queuedAt),
+        isNull(orders.processingAt),
+        isNull(orders.cancelledAt),
+      )!
+    case 'processing':
+      return and(
+        isNotNull(orders.processingAt),
+        isNull(orders.readyAt),
+        isNull(orders.cancelledAt),
+      )!
+    case 'ready':
+      return and(isNotNull(orders.readyAt), isNull(orders.completedAt))!
+    case 'completed':
+      return isNotNull(orders.completedAt)
+    case 'cancelled':
+      return isNotNull(orders.cancelledAt)
+  }
+}
+
+export async function listOrders(db: Database, query: OrderListQueryDto) {
+  const page = query.page ?? 1
+  const limit = query.limit ?? 50
   const date = query.date ?? toBusinessDate()
-  const statuses = query.status === undefined ? [] : [query.status].flat()
-  const rows = await db.query.orders.findMany({
-    where: and(
-      eq(orders.businessDate, date),
-      statuses.length > 0 ? inArray(orders.status, statuses) : undefined,
+  const filters: SQL[] = [eq(orders.businessDate, date)]
+  if (query.status) filters.push(statusCondition(query.status))
+  if (query.source) filters.push(eq(orders.orderSource, query.source))
+  if (query.type) filters.push(eq(orders.orderType, query.type))
+  if (query.q?.trim()) {
+    const q = query.q.trim()
+    const num = /^#?\d{1,4}$/.test(q) ? Number(q.replace('#', '')) : null
+    filters.push(
+      or(
+        ilike(orders.customerName, `%${q.replace(/[%_\\]/g, '\\$&')}%`),
+        ...(num !== null ? [eq(orders.queueNumber, num)] : []),
+      )!,
+    )
+  }
+  const where = and(...filters)
+  const [totalRow] = await db.select({ n: count() }).from(orders).where(where)
+  // FIFO: yang sudah antre urut nomor, yang menunggu bayar (tanpa nomor) di belakang.
+  const ids = await db
+    .select({ id: orders.orderId })
+    .from(orders)
+    .where(where)
+    .orderBy(sql`${orders.queueNumber} ASC NULLS LAST`, asc(orders.createdAt))
+    .limit(limit)
+    .offset((page - 1) * limit)
+  return {
+    data: await loadOrders(
+      db,
+      ids.map((r) => r.id),
     ),
-    with: withRelations,
-    // FIFO: nomor antrean kecil dilayani duluan
-    orderBy: [asc(orders.queueNumber)],
-  })
-  return rows.map(toDto)
+    meta: pageMeta(page, limit, totalRow?.n ?? 0),
+  }
+}
+
+async function findByRequestId(db: Database, key: string): Promise<OrderRow | undefined> {
+  const [row] = await db.select().from(orders).where(eq(orders.clientRequestId, key)).limit(1)
+  return row
 }
 
 /**
- * Buat pesanan baru. Harga diambil dari tabel menu (bukan dari klien), nomor antrean
- * dibagikan berurutan per tanggal bisnis dengan advisory lock supaya dua kasir yang
- * menyimpan bersamaan tidak mendapat nomor sama.
+ * Idempotency-Key hanya mengembalikan pesanan yang dibuat oleh pemanggil yang SAMA dengan kanal
+ * yang sama. Kunci yang dipakai ulang pihak lain ditolak, supaya pesanan orang lain tidak bocor.
  */
-export async function createOrder(
-  db: Database,
-  input: OrderCreateInput,
-  now: Date = new Date(),
-): Promise<OrderDto> {
-  const menuIds = [...new Set(input.items.map((item) => item.menuId))]
-  const found = await db
-    .select()
-    .from(menus)
-    .where(and(inArray(menus.id, menuIds), eq(menus.isActive, true)))
-  const byId = new Map(found.map((menu) => [menu.id, menu]))
-  const missing = menuIds.filter((id) => !byId.has(id))
-  if (missing.length > 0) {
-    throw new AppError(422, 'MENU_UNAVAILABLE', `Menu tidak tersedia: ${missing.join(', ')}`, {
-      menuIds: missing,
-    })
-  }
-
-  const items = input.items.map((item) => {
-    const menu = byId.get(item.menuId)!
-    const isSate = menu.category === 'sate'
-    return {
-      menuId: menu.id,
-      menuName: menu.name,
-      quantity: item.quantity,
-      price: menu.price,
-      subtotal: menu.price * item.quantity,
-      spiceLevel: isSate ? (item.spiceLevel ?? 'sedang') : null,
-      sambalDipisah: isSate ? Boolean(item.sambalDipisah) : false,
-      note: item.note?.trim() || null,
-    }
-  })
-  const totalPrice = items.reduce((sum, item) => sum + item.subtotal, 0)
-  const businessDate = toBusinessDate(now)
-  const checklist: TakeawayChecklist | null = isTakeaway(input.type)
-    ? (input.takeawayChecklist ?? {})
-    : null
-
-  const id = await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`queue:${businessDate}`}))`)
-    const [last] = await tx
-      .select({ max: sql<number>`coalesce(max(${orders.queueNumber}), 0)::int` })
-      .from(orders)
-      .where(eq(orders.businessDate, businessDate))
-    const queueNumber = Number(last?.max ?? 0) + 1
-
-    const [order] = await tx
-      .insert(orders)
-      .values({
-        code: formatOrderCode(businessDate, queueNumber),
-        businessDate,
-        queueNumber,
-        customerName: input.customerName?.trim() || null,
-        source: input.source ?? 'kasir',
-        type: input.type,
-        status: 'antre',
-        paymentStatus: input.payment ? 'lunas' : 'belum_bayar',
-        totalPrice,
-        note: input.note?.trim() || null,
-        takeawayChecklist: checklist,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .returning({ id: orders.id })
-
-    await tx.insert(orderItems).values(items.map((item) => ({ ...item, orderId: order!.id })))
-    if (input.payment) {
-      await tx.insert(payments).values({
-        orderId: order!.id,
-        method: input.payment.method,
-        amount: totalPrice,
-        reference: input.payment.reference ?? null,
-        paidAt: now,
-      })
-    }
-    return order!.id
-  })
-
-  return getOrder(db, id)
-}
-
-export async function updateOrderStatus(
-  db: Database,
-  id: string,
-  to: OrderStatus,
-): Promise<OrderDto> {
-  const order = await getOrder(db, id)
-  if (order.status === to) return order
-  if (!canTransition(order.status, to)) {
+function assertSameCaller(existing: OrderRow, input: OrderCreateDto, actorId: string | null) {
+  if (existing.orderSource !== input.source || (existing.createdBy ?? null) !== (actorId ?? null)) {
     throw new AppError(
       409,
-      'INVALID_STATUS_TRANSITION',
-      `Status ${ORDER_STATUS_LABEL[order.status]} tidak bisa diubah ke ${ORDER_STATUS_LABEL[to]}`,
-      { from: order.status, to },
+      'IDEMPOTENCY_KEY_REUSED',
+      'Idempotency-Key sudah dipakai untuk permintaan lain. Buat kunci baru per pesanan.',
     )
   }
-  if (to === 'selesai' && order.paymentStatus !== 'lunas') {
-    throw new AppError(409, 'ORDER_UNPAID', 'Pesanan belum lunas. Catat pembayaran dulu.')
-  }
-  await db.update(orders).set({ status: to }).where(eq(orders.id, id))
-  return getOrder(db, id)
 }
 
-export async function recordPayment(
+/**
+ * Buat pesanan kasir / WhatsApp lewat `create_order` (harga, stok, nomor antrean dari DB).
+ * `idempotencyKey` sama → pesanan yang sama dikembalikan (`created: false`), tidak dobel.
+ */
+export async function createStaffOrder(
   db: Database,
-  id: string,
-  input: { method: PaymentMethod; reference?: string },
-): Promise<OrderDto> {
-  const order = await getOrder(db, id)
-  if (order.status === 'dibatalkan') {
-    throw new AppError(409, 'ORDER_CANCELLED', 'Pesanan sudah dibatalkan')
+  input: OrderCreateDto,
+  opts: { actorId: string | null; idempotencyKey?: string; serviceOnly?: boolean },
+): Promise<{ order: OrderDto; created: boolean }> {
+  if (opts.serviceOnly && input.source !== 'whatsapp') {
+    throw new AppError(403, 'FORBIDDEN', 'Bot hanya boleh membuat pesanan WhatsApp')
   }
-  if (order.paymentStatus === 'lunas') {
-    throw new AppError(409, 'ALREADY_PAID', 'Pesanan sudah lunas')
+  if (input.source === 'whatsapp' && !input.customerWa) {
+    throw new AppError(422, 'WHATSAPP_REQUIRED', 'Nomor WhatsApp wajib untuk pesanan WhatsApp')
   }
-  await db.transaction(async (tx) => {
-    await tx.insert(payments).values({
-      orderId: id,
-      method: input.method,
-      amount: order.totalPrice,
-      reference: input.reference ?? null,
+  if (input.items.some((i) => !i.menuId && !i.menuName)) {
+    throw new AppError(422, 'INVALID_INPUT', 'Setiap item wajib punya menuId atau menuName')
+  }
+  if (opts.idempotencyKey) {
+    const existing = await findByRequestId(db, opts.idempotencyKey)
+    if (existing) {
+      assertSameCaller(existing, input, opts.actorId)
+      return { order: await getOrder(db, existing.orderId), created: false }
+    }
+  }
+  try {
+    const orderId = await db.transaction(async (tx) => {
+      const { orderId } = await fn.createOrder(tx as unknown as Database, {
+        customerName: input.customerName.trim(),
+        source: input.source as StaffOrderSource,
+        type: input.type,
+        items: input.items,
+        createdBy: opts.actorId,
+        customerWa: input.customerWa ?? null,
+        notes: input.notes ?? null,
+        clientRequestId: opts.idempotencyKey ?? null,
+      })
+      if (input.payment) {
+        await fn.createPayment(tx as unknown as Database, { orderId, method: input.payment.method })
+      }
+      return orderId
     })
-    await tx.update(orders).set({ paymentStatus: 'lunas' }).where(eq(orders.id, id))
-  })
-  return getOrder(db, id)
+    return { order: await getOrder(db, orderId), created: true }
+  } catch (err) {
+    // Request kembar yang datang bersamaan: yang kalah balapan mengembalikan pesanan pemenang.
+    const pg = fromPgError(err)
+    if (opts.idempotencyKey && pg?.errorCode === 'DUPLICATE_REQUEST') {
+      const existing = await findByRequestId(db, opts.idempotencyKey)
+      if (existing) {
+        assertSameCaller(existing, input, opts.actorId)
+        return { order: await getOrder(db, existing.orderId), created: false }
+      }
+    }
+    throw err
+  }
 }
 
-export async function updateTakeawayChecklist(
+export async function setStage(
   db: Database,
-  id: string,
-  patch: TakeawayChecklist,
+  orderId: string,
+  input: { stage: OrderStage; expectedStatus?: OrderStatus; reason?: string },
+  actorId: string | null,
 ): Promise<OrderDto> {
-  const order = await getOrder(db, id)
-  if (!isTakeaway(order.type)) {
-    throw new AppError(409, 'NOT_TAKEAWAY', 'Checklist bumbu hanya untuk pesanan bungkus / pickup')
+  if (input.stage === 'cancelled' && !input.reason?.trim()) {
+    throw new AppError(422, 'REASON_REQUIRED', 'Alasan pembatalan wajib diisi')
   }
-  await db
-    .update(orders)
-    .set({ takeawayChecklist: { ...order.takeawayChecklist, ...patch } })
-    .where(eq(orders.id, id))
-  return getOrder(db, id)
+  await fn.setOrderStage(db, {
+    orderId,
+    stage: input.stage,
+    userId: actorId,
+    expectedStage: input.expectedStatus ?? null,
+    reason: input.reason ?? null,
+  })
+  return getOrder(db, orderId)
 }
 
-export async function getQueueTicket(db: Database, id: string) {
-  const order = await getOrder(db, id)
-  const isActive = (ACTIVE_QUEUE_STATUSES as readonly OrderStatus[]).includes(order.status)
-  let ordersAhead = 0
-  if (isActive) {
-    const [row] = await db
-      .select({ value: count() })
-      .from(orders)
-      .where(
-        and(
-          eq(orders.businessDate, order.businessDate),
-          inArray(orders.status, [...ACTIVE_QUEUE_STATUSES]),
-          lt(orders.queueNumber, order.queueNumber),
-        ),
-      )
-    ordersAhead = Number(row?.value ?? 0)
+export async function toggleCondiment(
+  db: Database,
+  orderId: string,
+  condimentId: string,
+  packed: boolean,
+  actorId: string | null,
+): Promise<OrderDto> {
+  const [order] = await db.select().from(orders).where(eq(orders.orderId, orderId)).limit(1)
+  if (!order) throw notFound('Pesanan')
+  if (!isTakeaway(order.orderType as OrderType)) {
+    throw new AppError(
+      409,
+      'NOT_TAKEAWAY',
+      'Checklist pelengkap hanya untuk pesanan bungkus/pick-up',
+    )
   }
-  return {
-    id: order.id,
-    code: order.code,
-    businessDate: order.businessDate,
-    queueNumber: order.queueNumber,
-    customerName: order.customerName,
-    type: order.type,
-    status: order.status,
-    paymentStatus: order.paymentStatus,
-    totalPrice: order.totalPrice,
-    ordersAhead,
-    items: order.items.map(({ menuName, quantity, subtotal }) => ({
-      menuName,
-      quantity,
-      subtotal,
-    })),
-    createdAt: order.createdAt,
-  }
-}
-
-export async function getQueueBoard(db: Database, date: string = toBusinessDate()) {
-  const rows = await db
-    .select({ queueNumber: orders.queueNumber, status: orders.status })
-    .from(orders)
+  const updated = await db
+    .update(orderCondimentChecks)
+    .set({ packedAt: packed ? new Date() : null, packedBy: packed ? actorId : null })
     .where(
-      and(eq(orders.businessDate, date), inArray(orders.status, ['antre', 'diproses', 'siap'])),
+      and(
+        eq(orderCondimentChecks.orderId, orderId),
+        eq(orderCondimentChecks.condimentId, condimentId),
+      ),
+    )
+    .returning({ id: orderCondimentChecks.condimentId })
+  if (updated.length === 0) throw notFound('Pelengkap pada pesanan ini')
+  return getOrder(db, orderId)
+}
+
+// ------------------------------------------------------------------ antrean publik
+
+export async function queueBoard(db: Database, date = toBusinessDate()) {
+  const rows = await db
+    .select({ order: orders, tableCode: diningTables.tableCode })
+    .from(orders)
+    .leftJoin(diningTables, eq(diningTables.tableId, orders.tableId))
+    .where(
+      and(
+        eq(orders.businessDate, date),
+        isNotNull(orders.queuedAt),
+        isNull(orders.completedAt),
+        isNull(orders.cancelledAt),
+      ),
     )
     .orderBy(asc(orders.queueNumber))
-  const pick = (status: OrderStatus) =>
-    rows.filter((row) => row.status === status).map((row) => row.queueNumber)
+  const data = rows.map(({ order: o, tableCode }) => ({
+    id: o.orderId,
+    queueNumber: o.queueNumber!,
+    displayName: o.customerName.trim().split(/\s+/)[0] ?? '',
+    type: o.orderType as OrderType,
+    status: deriveOrderStatus(o) as 'queued' | 'processing' | 'ready',
+    tableCode,
+  }))
+  const serving = data.find((d) => d.status === 'processing')
+  return { date, nowServing: serving?.queueNumber ?? null, data }
+}
+
+export async function queuePosition(db: Database, orderId: string) {
+  const position = await fn.getQueuePosition(db, orderId)
+  if (!position) throw notFound('Pesanan')
+  const order = await getOrder(db, orderId)
   return {
-    businessDate: date,
-    waiting: pick('antre'),
-    inProgress: pick('diproses'),
-    ready: pick('siap'),
+    id: order.id,
+    businessDate: order.businessDate,
+    queueNumber: order.queueNumber,
+    status: order.status,
+    ordersAhead: position.ordersAhead,
+    paid: order.paid,
+    type: order.type,
+    items: order.items.map((i) => ({
+      menuName: i.menuName,
+      quantity: i.quantity,
+      subtotal: i.subtotal,
+    })),
+    totalAmount: order.totalAmount,
+    createdAt: order.createdAt,
+    readyAt: order.readyAt,
   }
 }

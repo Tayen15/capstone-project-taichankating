@@ -1,0 +1,40 @@
+# Taichan Kating API — staging (server asqara).
+# Jalankan dari folder ini setelah `docker load` image:  ./deploy.sh
+# Rahasia ada di .env (salin dari .env.example). Port hanya dibuka ke 127.0.0.1;
+# publik lewat Cloudflare Tunnel → nginx → 127.0.0.1:${HOST_PORT}.
+name: taichan-api-staging
+
+services:
+  api:
+    image: taichan-api:${IMAGE_TAG:?isi IMAGE_TAG (deploy.sh mengisinya dari file image)}
+    container_name: taichan-api-staging
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      API_PORT: '3000'
+      # Di belakang Cloudflare + nginx: IP asli dari cf-connecting-ip / x-real-ip untuk rate limit.
+      TRUST_PROXY: 'true'
+    ports:
+      - '127.0.0.1:${HOST_PORT:-3100}:3000'
+    # Pengerasan container: filesystem read-only, tanpa hak tambahan.
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+    pids_limit: 256
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:3000/health']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'

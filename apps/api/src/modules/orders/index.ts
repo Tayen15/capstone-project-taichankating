@@ -1,111 +1,200 @@
 import { Elysia, t } from 'elysia'
-import type { Database } from '../../db/client.ts'
+import type { AppContext } from '../../context.ts'
+import { rolesNote, security } from '../../lib/auth.ts'
 import { errorModel } from '../../lib/errors.ts'
-import { IsoDate } from '../../lib/schema.ts'
-import { OrderListQuery, orderModel } from './model.ts'
+import { IdempotencyHeader, IsoDate, Uuid } from '../../lib/schema.ts'
+import { getPaymentRow, startGatewayPayment } from '../payments/service.ts'
+import * as fn from '../../db/sql.ts'
+import { CondimentToggle, OrderListQuery, orderModel, PaymentCreate, StageInput } from './model.ts'
 import {
-  createOrder,
+  createStaffOrder,
   getOrder,
-  getQueueBoard,
-  getQueueTicket,
   listOrders,
-  recordPayment,
-  updateOrderStatus,
-  updateTakeawayChecklist,
+  toPaymentDto,
+  queueBoard,
+  queuePosition,
+  setStage,
+  toggleCondiment,
 } from './service.ts'
 
-const OrderParams = t.Object({ id: t.String({ format: 'uuid' }) })
+const STAFF = ['owner', 'cashier'] as const
+const STAFF_AND_BOT = ['owner', 'cashier', 'service'] as const
+const IdParam = t.Object({ id: Uuid('ID pesanan') })
 
-export const ordersModule = (db: Database) =>
+export const ordersModule = ({ db, auth, gateway, config }: AppContext) =>
   new Elysia({ name: 'module.orders', prefix: '/orders', detail: { tags: ['Pesanan'] } })
+    .use(auth.plugin)
     .use(errorModel)
     .use(orderModel)
     .get('', ({ query }) => listOrders(db, query), {
+      auth: STAFF,
       query: OrderListQuery,
-      response: { 200: 'OrderList' },
+      response: { 200: 'OrderList', 401: 'ApiError', 403: 'ApiError', 422: 'ApiError' },
       detail: {
         operationId: 'listOrders',
-        summary: 'Daftar pesanan per tanggal (FIFO)',
-        description:
-          'Default tanggal bisnis hari ini (WIB). Urut nomor antrean naik. Dipakai layar antrean karyawan.',
+        summary: 'Daftar pesanan per tanggal bisnis (urut nomor antrean)',
+        description: `Default hari ini (WIB). Filter status turunan, kanal, jenis, dan pencarian nama/nomor. ${rolesNote(STAFF)}`,
+        security: security(STAFF),
       },
     })
     .post(
       '',
-      async ({ body, set }) => {
-        set.status = 201
-        return createOrder(db, body)
+      async ({ body, headers, principal, actorId, set }) => {
+        const result = await createStaffOrder(db, body, {
+          actorId,
+          idempotencyKey: headers['idempotency-key'],
+          serviceOnly: principal.kind === 'service',
+        })
+        set.status = result.created ? 201 : 200
+        return result.order
       },
       {
+        auth: STAFF_AND_BOT,
         body: 'OrderCreate',
-        parse: 'json',
-        response: { 201: 'Order', 422: 'ApiError' },
+        headers: IdempotencyHeader,
+        response: {
+          200: 'Order',
+          201: 'Order',
+          401: 'ApiError',
+          403: 'ApiError',
+          409: 'ApiError',
+          422: 'ApiError',
+        },
         detail: {
           operationId: 'createOrder',
-          summary: 'Buat pesanan dan ambil nomor antrean',
+          summary: 'Buat pesanan kasir / WhatsApp dan ambil nomor antrean',
           description:
-            'Total dihitung server dari harga menu aktif. Dipakai kasir (source=kasir) dan bot (source=telegram/whatsapp).',
+            'Harga & total dihitung database dari menu aktif; stok harian (kalau diatur) dikurangi atomik. ' +
+            'Opsional `payment` untuk langsung mencatat tunai/QRIS kasir. ' +
+            'Kirim `Idempotency-Key` agar tombol yang ditekan dua kali tidak membuat pesanan dobel ' +
+            '(201 = baru, 200 = pesanan yang sama dikembalikan). ' +
+            `Bot hanya boleh source=whatsapp. ${rolesNote(STAFF_AND_BOT)}`,
+          security: security(STAFF_AND_BOT),
         },
       },
     )
     .get('/:id', ({ params }) => getOrder(db, params.id), {
-      params: OrderParams,
-      response: { 200: 'Order', 404: 'ApiError' },
-      detail: { operationId: 'getOrder', summary: 'Detail pesanan' },
-    })
-    .patch('/:id/status', ({ params, body }) => updateOrderStatus(db, params.id, body.status), {
-      params: OrderParams,
-      body: 'OrderStatusUpdate',
-      parse: 'json',
-      response: { 200: 'Order', 404: 'ApiError', 409: 'ApiError' },
+      auth: STAFF_AND_BOT,
+      params: IdParam,
+      response: {
+        200: 'Order',
+        401: 'ApiError',
+        403: 'ApiError',
+        404: 'ApiError',
+        422: 'ApiError',
+      },
       detail: {
-        operationId: 'updateOrderStatus',
-        summary: 'Ubah status pesanan',
+        operationId: 'getOrder',
+        summary: 'Detail pesanan',
+        description: rolesNote(STAFF_AND_BOT),
+        security: security(STAFF_AND_BOT),
+      },
+    })
+    .post('/:id/stage', ({ params, body, actorId }) => setStage(db, params.id, body, actorId), {
+      auth: STAFF,
+      params: IdParam,
+      body: StageInput,
+      response: {
+        200: 'Order',
+        401: 'ApiError',
+        403: 'ApiError',
+        404: 'ApiError',
+        409: 'ApiError',
+        422: 'ApiError',
+      },
+      detail: {
+        operationId: 'setOrderStage',
+        summary: 'Majukan tahap pesanan (diproses / siap / selesai / batal)',
         description:
-          'Transisi valid: antre->diproses->siap->selesai, antre/diproses->dibatalkan. `selesai` butuh status bayar lunas.',
+          'Urutan dijaga database: antre → diproses → siap → selesai. Selesai butuh lunas. ' +
+          'Batal hanya sebelum siap dan sebelum lunas, wajib `reason`. Klik ulang tahap yang sama aman. ' +
+          'Kirim `expectedStatus` untuk menolak perubahan kalau pesanan sudah diubah pengguna lain (409 STALE_STATE). ' +
+          rolesNote(STAFF),
+        security: security(STAFF),
       },
     })
     .post(
       '/:id/payments',
       async ({ params, body, set }) => {
         set.status = 201
-        return recordPayment(db, params.id, body)
+        if (body.method === 'gateway') {
+          return startGatewayPayment(db, gateway, params.id, { ttlMinutes: config.qrTtlMinutes })
+        }
+        const created = await fn.createPayment(db, { orderId: params.id, method: body.method })
+        return toPaymentDto(await getPaymentRow(db, created.paymentId))
       },
       {
-        params: OrderParams,
-        body: 'PaymentCreate',
-        parse: 'json',
-        response: { 201: 'Order', 404: 'ApiError', 409: 'ApiError' },
+        auth: STAFF,
+        params: IdParam,
+        body: PaymentCreate,
+        response: {
+          201: 'Payment',
+          401: 'ApiError',
+          403: 'ApiError',
+          404: 'ApiError',
+          409: 'ApiError',
+          422: 'ApiError',
+          502: 'ApiError',
+          503: 'ApiError',
+        },
         detail: {
-          operationId: 'recordPayment',
-          summary: 'Catat pembayaran',
-          description: 'Nominal = total pesanan. Satu pesanan satu pembayaran.',
+          operationId: 'createOrderPayment',
+          summary: 'Catat pembayaran pesanan (tunai, QRIS kasir, atau QRIS online)',
+          description:
+            '`cash` / `qris_manual`: langsung lunas (dikonfirmasi kasir). `gateway`: membuat QRIS online ' +
+            'Ngonlenin dan mengembalikan `qrContent`/`paymentUrl`; lunas setelah dikonfirmasi gateway. ' +
+            'Nominal selalu = total pesanan. 409 kalau pesanan batal atau sudah lunas. ' +
+            rolesNote(STAFF),
+          security: security(STAFF),
         },
       },
     )
-    .patch('/:id/checklist', ({ params, body }) => updateTakeawayChecklist(db, params.id, body), {
-      params: OrderParams,
-      body: 'TakeawayChecklist',
-      parse: 'json',
-      response: { 200: 'Order', 404: 'ApiError', 409: 'ApiError' },
-      detail: { operationId: 'updateTakeawayChecklist', summary: 'Centang bumbu pesanan bungkus' },
-    })
+    .patch(
+      '/:id/condiments/:condimentId',
+      ({ params, body, actorId }) =>
+        toggleCondiment(db, params.id, params.condimentId, body.packed, actorId),
+      {
+        auth: STAFF,
+        params: t.Object({ id: Uuid('ID pesanan'), condimentId: Uuid('ID pelengkap') }),
+        body: CondimentToggle,
+        response: {
+          200: 'Order',
+          401: 'ApiError',
+          403: 'ApiError',
+          404: 'ApiError',
+          409: 'ApiError',
+          422: 'ApiError',
+        },
+        detail: {
+          operationId: 'toggleOrderCondiment',
+          summary: 'Centang pelengkap yang sudah dimasukkan ke kantong (bungkus/pick-up)',
+          description: rolesNote(STAFF),
+          security: security(STAFF),
+        },
+      },
+    )
 
-export const queueModule = (db: Database) =>
+export const queueModule = ({ db }: AppContext) =>
   new Elysia({ name: 'module.queue', prefix: '/queue', detail: { tags: ['Antrean'] } })
     .use(errorModel)
     .use(orderModel)
-    .get('/board', ({ query }) => getQueueBoard(db, query.date), {
+    .get('/board', ({ query }) => queueBoard(db, query.date), {
       query: t.Object({ date: t.Optional(IsoDate) }),
-      response: { 200: 'QueueBoard' },
-      detail: { operationId: 'getQueueBoard', summary: 'Layar antrean publik' },
-    })
-    .get('/:id', ({ params }) => getQueueTicket(db, params.id), {
-      params: OrderParams,
-      response: { 200: 'QueueTicket', 404: 'ApiError' },
+      response: { 200: 'QueueBoard', 422: 'ApiError' },
       detail: {
-        operationId: 'getQueueTicket',
-        summary: 'Cek posisi antrean pembeli',
-        description: 'Publik. ID pesanan (UUID) dibagikan lewat link `?order=` / QR.',
+        operationId: 'getQueueBoard',
+        summary: 'Layar antrean publik',
+        description:
+          'Pesanan aktif (antre, diproses, siap) hari ini. Hanya nomor, nama depan, jenis, dan status. Publik.',
+      },
+    })
+    .get('/orders/:id', ({ params }) => queuePosition(db, params.id), {
+      params: IdParam,
+      response: { 200: 'QueuePosition', 404: 'ApiError', 422: 'ApiError' },
+      detail: {
+        operationId: 'getQueuePosition',
+        summary: 'Posisi antrean pembeli (link/QR struk)',
+        description:
+          'Publik dengan ID pesanan (UUID acak, tidak bisa ditebak). Tanpa nomor WhatsApp atau data pribadi lain.',
       },
     })

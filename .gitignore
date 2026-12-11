@@ -10,6 +10,7 @@ desktop.ini
 *.swo
 
 # Environment & Secrets
+.db-backup/
 .env
 .env.local
 .env.*.local
@@ -50,10 +51,10 @@ env/
 *.egg-info/
 
 # Large Datasets & Model Artifacts (track via DVC/LFS/cloud storage instead)
-# CSV kecil di ds/data dan ds/output sengaja di-commit (dipakai tim lain).
+# CSV seed & fixture test apps/api sengaja di-commit.
 *.csv
-!ds/data/**/*.csv
-!ds/output/*.csv
+!apps/api/seed/*.csv
+!apps/api/test/fixtures/*.csv
 !ai/data/**/*.csv
 *.parquet
 *.h5

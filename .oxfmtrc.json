@@ -10,8 +10,11 @@
     "**/.astro/**",
     "**/drizzle/**",
     "docs/openapi.json",
+    "docs/api-reference.md",
     "ds/**",
     "ai/**",
-    "bun.lock"
+    "bun.lock",
+    "apps/api/drizzle/**",
+    "apps/api/seed/**"
   ]
 }
