@@ -2,7 +2,7 @@
   "name": "taichan-kating",
   "private": true,
   "workspaces": [
-    "apps/*",
+    "apps/api",
     "packages/*"
   ],
   "type": "module",

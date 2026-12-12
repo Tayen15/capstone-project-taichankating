@@ -1,0 +1,12 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro'
+import { QrPage } from '@/features/pages'
+
+const { qrToken } = Astro.params
+
+export const prerender = false
+---
+
+<BaseLayout title="Pesan dari Meja">
+  <QrPage token={qrToken ?? ''} client:only="react" />
+</BaseLayout>

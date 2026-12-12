@@ -1,0 +1,8 @@
+---
+import StaffLayout from '@/layouts/StaffLayout.astro'
+import { KelolaPage } from '@/features/pages'
+---
+
+<StaffLayout title="Kelola">
+  <KelolaPage client:only="react" />
+</StaffLayout>

@@ -13,6 +13,7 @@
     "docs/api-reference.md",
     "ds/**",
     "ai/**",
+    "apps/web/**",
     "bun.lock",
     "apps/api/drizzle/**",
     "apps/api/seed/**"

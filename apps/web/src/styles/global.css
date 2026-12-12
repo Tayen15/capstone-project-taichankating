@@ -1,0 +1,188 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import '@fontsource-variable/plus-jakarta-sans';
+@import '@fontsource-variable/instrument-sans';
+@import '@fontsource-variable/spline-sans-mono';
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * Token desain dari mockup UI (T13, Aurakha) dipetakan ke variabel shadcn/ui.
+ * Ubah warna di sini saja; komponen memakai nama semantik (primary, muted, status-*).
+ */
+:root {
+  --radius: 0.875rem;
+
+  --background: #f8fafc;
+  --foreground: #121212;
+  --card: #ffffff;
+  --card-foreground: #121212;
+  --popover: #ffffff;
+  --popover-foreground: #121212;
+
+  --primary: #e80000;
+  --primary-foreground: #ffffff;
+  --secondary: #ffedea;
+  --secondary-foreground: #930100;
+  --muted: #f1f5f9;
+  --muted-foreground: #475569;
+  --accent: #fcd695;
+  --accent-foreground: #271900;
+  --destructive: #dc2626;
+
+  --border: #e2e8f0;
+  --input: #cbd5e1;
+  --ring: #e80000;
+
+  --charcoal: #121212;
+  --charcoal-foreground: #ffffff;
+
+  --status-antre: #f59e0b;
+  --status-antre-bg: #fef3c7;
+  --status-antre-fg: #78350f;
+  --status-diproses: #2563eb;
+  --status-diproses-bg: #dbeafe;
+  --status-diproses-fg: #1e40af;
+  --status-siap: #10b981;
+  --status-siap-bg: #d1fae5;
+  --status-siap-fg: #065f46;
+  --status-selesai: #64748b;
+  --status-selesai-bg: #f1f5f9;
+  --status-selesai-fg: #334155;
+  --status-dibatalkan: #dc2626;
+  --status-dibatalkan-bg: #fee2e2;
+  --status-dibatalkan-fg: #991b1b;
+
+  --chart-1: #e80000;
+  --chart-2: #f59e0b;
+  --chart-3: #2563eb;
+  --chart-4: #10b981;
+  --chart-5: #64748b;
+}
+
+@theme inline {
+  --font-sans: 'Instrument Sans Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-display: 'Plus Jakarta Sans Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'Spline Sans Mono Variable', ui-monospace, monospace;
+
+  --radius-sm: calc(var(--radius) - 6px);
+  --radius-md: calc(var(--radius) - 4px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-charcoal: var(--charcoal);
+  --color-charcoal-foreground: var(--charcoal-foreground);
+
+  --color-status-antre: var(--status-antre);
+  --color-status-antre-bg: var(--status-antre-bg);
+  --color-status-antre-fg: var(--status-antre-fg);
+  --color-status-diproses: var(--status-diproses);
+  --color-status-diproses-bg: var(--status-diproses-bg);
+  --color-status-diproses-fg: var(--status-diproses-fg);
+  --color-status-siap: var(--status-siap);
+  --color-status-siap-bg: var(--status-siap-bg);
+  --color-status-siap-fg: var(--status-siap-fg);
+  --color-status-selesai: var(--status-selesai);
+  --color-status-selesai-bg: var(--status-selesai-bg);
+  --color-status-selesai-fg: var(--status-selesai-fg);
+  --color-status-dibatalkan: var(--status-dibatalkan);
+  --color-status-dibatalkan-bg: var(--status-dibatalkan-bg);
+  --color-status-dibatalkan-fg: var(--status-dibatalkan-fg);
+
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    /* Tekstur latar: dua wash hangat + grid titik. Tanpa aset gambar. */
+    background-image:
+      radial-gradient(60rem 32rem at 12% -12%, color-mix(in srgb, var(--primary) 7%, transparent), transparent 70%),
+      radial-gradient(48rem 26rem at 88% -6%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%),
+      radial-gradient(color-mix(in srgb, var(--foreground) 12%, transparent) 1px, transparent 1px);
+    background-size:
+      auto,
+      auto,
+      22px 22px;
+    background-attachment: fixed;
+    background-position:
+      center,
+      center,
+      0 0;
+  }
+  h1,
+  h2,
+  h3 {
+    @apply font-display tracking-tight;
+  }
+}
+
+/*
+ * Interaksi halus global. Sengaja di luar @layer: utilitas Tailwind (mis. shadow-xs
+ * di Card) ada di layer utilities yang selalu menang atas base, jadi aturan hover
+ * kartu harus unlayered supaya box-shadow-nya benar-benar berlaku.
+ */
+@media (hover: hover) {
+  [data-slot='card'] {
+    transition:
+      box-shadow 0.2s ease,
+      border-color 0.2s ease;
+  }
+  [data-slot='card']:hover {
+    border-color: color-mix(in srgb, var(--primary) 24%, var(--border));
+    box-shadow: 0 10px 24px -18px color-mix(in srgb, var(--foreground) 55%, transparent);
+  }
+  [data-slot='table-row'] {
+    transition:
+      background-color 0.15s ease,
+      box-shadow 0.15s ease;
+  }
+  [data-slot='table-row']:hover {
+    box-shadow: inset 3px 0 0 var(--primary);
+  }
+}
+
+[data-slot='button']:not(:disabled):active {
+  transform: translateY(1px);
+}
+
+@utility no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}

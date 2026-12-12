@@ -1,0 +1,122 @@
+import { KeyRound, Loader2, LogIn, UserRound } from 'lucide-react'
+import { useState } from 'react'
+import { toast } from 'sonner'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { api, unwrap, ApiError } from '@/lib/api/client'
+import { writeSession } from '@/lib/session'
+
+export function LoginApp() {
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      const result = await unwrap(api.POST('/v1/auth/login', { body: { username, password } }))
+      writeSession({
+        token: result.token,
+        expiresAt: result.expiresAt,
+        user: {
+          id: result.user.id,
+          username: result.user.username,
+          fullName: result.user.fullName,
+          role: result.user.role,
+        },
+      })
+      toast.success(`Selamat datang, ${result.user.fullName}`)
+      const next = new URLSearchParams(location.search).get('next')
+      location.replace(next && next.startsWith('/') ? next : '/kasir')
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Tidak bisa menghubungi server')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="grid min-h-dvh lg:grid-cols-2">
+      <section className="relative hidden flex-col justify-between bg-charcoal p-10 text-charcoal-foreground lg:flex">
+        <div className="flex items-center gap-3">
+          <img src="/favicon.svg" alt="" className="size-9" />
+          <span className="font-display text-lg font-bold">Taichan Kating</span>
+        </div>
+        <div className="space-y-6">
+          <img src="/logo-login.svg" alt="Ilustrasi sate taichan" className="mx-auto w-full max-w-sm" />
+          <div className="space-y-2">
+            <h1 className="font-display text-3xl leading-tight font-bold">
+              Satu layar untuk kasir, dapur, dan laporan.
+            </h1>
+            <p className="max-w-md text-sm text-charcoal-foreground/70">
+              Pesanan, antrean, QR meja, pembayaran QRIS, sampai rekap harian warung — semuanya dari
+              sini.
+            </p>
+          </div>
+        </div>
+        <p className="text-xs text-charcoal-foreground/50">Dramaga, Bogor · Buka 18.00–23.59 WIB</p>
+      </section>
+
+      <section className="flex items-center justify-center p-6">
+        <form onSubmit={submit} className="w-full max-w-sm space-y-5">
+          <div className="space-y-1 lg:hidden">
+            <img src="/favicon.svg" alt="" className="size-10" />
+            <h1 className="font-display text-2xl font-bold">Taichan Kating</h1>
+          </div>
+          <div className="space-y-1">
+            <h2 className="font-display text-xl font-bold">Masuk staf</h2>
+            <p className="text-sm text-muted-foreground">
+              Gunakan akun yang diberikan owner warung.
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="username">Username</Label>
+            <div className="relative">
+              <UserRound className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                id="username"
+                autoComplete="username"
+                className="pl-9"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                required
+              />
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="password">Password</Label>
+            <div className="relative">
+              <KeyRound className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                id="password"
+                type="password"
+                autoComplete="current-password"
+                className="pl-9"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+              />
+            </div>
+          </div>
+
+          {error ? <p className="text-sm font-medium text-destructive">{error}</p> : null}
+
+          <Button type="submit" size="lg" className="w-full" disabled={busy}>
+            {busy ? <Loader2 className="animate-spin" /> : <LogIn />}
+            {busy ? 'Memeriksa…' : 'Masuk'}
+          </Button>
+
+          <p className="text-center text-xs text-muted-foreground">
+            Lupa password? Hubungi owner untuk reset dari halaman Kelola.
+          </p>
+        </form>
+      </section>
+    </div>
+  )
+}

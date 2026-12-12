@@ -1,0 +1,8 @@
+---
+import StaffLayout from '@/layouts/StaffLayout.astro'
+import { StokPage } from '@/features/pages'
+---
+
+<StaffLayout title="Stok Harian">
+  <StokPage client:only="react" />
+</StaffLayout>

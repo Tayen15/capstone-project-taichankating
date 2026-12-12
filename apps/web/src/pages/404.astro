@@ -1,0 +1,19 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro'
+---
+
+<BaseLayout title="Halaman tidak ditemukan">
+  <div class="grid min-h-dvh place-items-center px-6 text-center">
+    <div class="space-y-3">
+      <img src="/favicon.svg" alt="" class="mx-auto size-12" />
+      <p class="font-display text-2xl font-bold">Halaman tidak ada</p>
+      <p class="text-sm text-muted-foreground">Periksa kembali alamat atau kembali ke kasir.</p>
+      <a
+        href="/kasir"
+        class="inline-flex rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground"
+      >
+        Ke kasir
+      </a>
+    </div>
+  </div>
+</BaseLayout>
