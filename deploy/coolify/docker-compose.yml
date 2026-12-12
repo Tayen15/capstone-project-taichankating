@@ -23,7 +23,7 @@ services:
     environment:
       POSTGRES_USER: taichan
       POSTGRES_DB: taichan
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?isi POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?wajib diisi}
     volumes:
       - db-data:/var/lib/postgresql/data
     mem_limit: 512m

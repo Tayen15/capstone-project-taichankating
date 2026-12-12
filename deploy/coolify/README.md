@@ -28,18 +28,18 @@ docker exec <container-api> bun src/db/seed.ts
 
 ## Environment variables
 
-| Variabel                                                              | Wajib | Keterangan                                                    |
-| --------------------------------------------------------------------- | ----- | ------------------------------------------------------------- |
-| `POSTGRES_PASSWORD`                                                   | ya    | `openssl rand -hex 16`                                        |
-| `AUTH_SECRET`                                                         | ya    | `openssl rand -hex 32`, dipakai `api` dan `analytics`         |
-| `SERVICE_API_KEY`                                                     | ya    | `openssl rand -hex 32`, kunci bot → API                       |
-| `PUBLIC_WEB_URL`                                                      | ya    | URL front-end, mis. `https://taichan.rin.ci` (juga CORS)      |
-| `NODE_ENV`                                                            | tidak | `development` (default, boleh payment mock) / `production`    |
-| `PAYMENT_PROVIDER`                                                    | tidak | `mock` (default) / `ngonlenin` (+ `NGONLENIN_*`)              |
-| `GEMINI_API_KEY`, `GEMINI_MODEL`                                      | tidak | Kosong = ekstraksi pesanan pakai aturan saja                  |
-| `BOT_BACKEND_MODE`                                                    | tidak | `mock` (default) / `http`                                     |
-| `TG_BOT_TOKEN`, `TG_WEBHOOK_SECRET`                                   | tidak | Telegram (webhook `https://<bot-domain>/webhook/telegram`)    |
-| `WA_ACCESS_TOKEN`, `WA_PHONE_NUMBER_ID`, `WA_VERIFY_TOKEN`, `WA_APP_SECRET` | tidak | WhatsApp Cloud API (webhook `/webhook/whatsapp`)        |
+| Variabel                                                                    | Wajib | Keterangan                                                 |
+| --------------------------------------------------------------------------- | ----- | ---------------------------------------------------------- |
+| `POSTGRES_PASSWORD`                                                         | ya    | `openssl rand -hex 16`                                     |
+| `AUTH_SECRET`                                                               | ya    | `openssl rand -hex 32`, dipakai `api` dan `analytics`      |
+| `SERVICE_API_KEY`                                                           | ya    | `openssl rand -hex 32`, kunci bot → API                    |
+| `PUBLIC_WEB_URL`                                                            | ya    | URL front-end, mis. `https://taichan.rin.ci` (juga CORS)   |
+| `NODE_ENV`                                                                  | tidak | `development` (default, boleh payment mock) / `production` |
+| `PAYMENT_PROVIDER`                                                          | tidak | `mock` (default) / `ngonlenin` (+ `NGONLENIN_*`)           |
+| `GEMINI_API_KEY`, `GEMINI_MODEL`                                            | tidak | Kosong = ekstraksi pesanan pakai aturan saja               |
+| `BOT_BACKEND_MODE`                                                          | tidak | `mock` (default) / `http`                                  |
+| `TG_BOT_TOKEN`, `TG_WEBHOOK_SECRET`                                         | tidak | Telegram (webhook `https://<bot-domain>/webhook/telegram`) |
+| `WA_ACCESS_TOKEN`, `WA_PHONE_NUMBER_ID`, `WA_VERIFY_TOKEN`, `WA_APP_SECRET` | tidak | WhatsApp Cloud API (webhook `/webhook/whatsapp`)           |
 
 ## Batas resource
 
