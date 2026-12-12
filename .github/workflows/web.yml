@@ -1,0 +1,53 @@
+name: Web
+
+# Cek apps/web di setiap PR, lalu deploy ke Cloudflare Pages saat push ke main.
+# Secret repo (Settings → Secrets and variables → Actions):
+#   CLOUDFLARE_API_TOKEN   token dengan izin "Cloudflare Pages: Edit"
+#   CLOUDFLARE_ACCOUNT_ID  ID akun Cloudflare pemilik project Pages
+# Variable opsional: PUBLIC_API_URL, PUBLIC_ANALYTICS_URL, PUBLIC_SITE_URL, PAGES_PROJECT.
+
+on:
+  pull_request:
+    paths: ['apps/web/**', '.github/workflows/web.yml']
+  push:
+    branches: [main]
+    paths: ['apps/web/**', '.github/workflows/web.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    name: Web (check + deploy)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    env:
+      PUBLIC_API_URL: ${{ vars.PUBLIC_API_URL || 'https://taichan-api.rin.ci' }}
+      PUBLIC_ANALYTICS_URL: ${{ vars.PUBLIC_ANALYTICS_URL || 'https://taichan-analytics.rin.ci' }}
+      PUBLIC_SITE_URL: ${{ vars.PUBLIC_SITE_URL || 'https://taichan.rin.ci' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      # typecheck + test + build (hasil di dist/client)
+      - run: bun run check
+      - name: Deploy ke Cloudflare Pages
+        if: github.event_name != 'pull_request'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: >-
+          bunx wrangler@4 pages deploy dist/client
+          --project-name ${{ vars.PAGES_PROJECT || 'taichan-kating' }}
+          --branch main
+          --commit-hash ${{ github.sha }}
+          --commit-message "${{ github.sha }}"
