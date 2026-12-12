@@ -215,17 +215,18 @@ AI dan DS memakai Python; lihat [`ai/README.md`](ai/README.md) dan [`ds/README.m
 
 ## Dokumentasi
 
-| Dokumen                                          | Isi                                                                               |
-| ------------------------------------------------ | --------------------------------------------------------------------------------- |
-| [`docs/api-contract.md`](docs/api-contract.md)   | Aturan lintas tim: auth, error, status, pembayaran & webhook, definisi angka, bot |
-| [`docs/api-reference.md`](docs/api-reference.md) | Referensi semua endpoint (dibuat otomatis dari kode)                              |
-| [`docs/openapi.json`](docs/openapi.json)         | Spesifikasi OpenAPI 3 untuk generator client & Postman                            |
-| [`apps/api/README.md`](apps/api/README.md)       | Arsitektur API, perintah, ringkasan keamanan                                      |
-| [`docs/demo-umkm.md`](docs/demo-umkm.md)         | Skenario demo ke UMKM dan lembar feedback                                         |
-| [`ds/README.md`](ds/README.md)                   | Notebook analisis, sumber data SQL                                                |
-| [`ds/api/README.md`](ds/api/README.md)           | Analytics API untuk dasbor penjual                                                |
-| [`ai/README.md`](ai/README.md)                   | Layanan intent dan ekstraksi pesanan                                              |
-| [`AGENTS.md`](AGENTS.md)                         | Aturan kode untuk anggota tim dan AI coding agent                                 |
+| Dokumen                                                      | Isi                                                                               |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| [`docs/api-contract.md`](docs/api-contract.md)               | Aturan lintas tim: auth, error, status, pembayaran & webhook, definisi angka, bot |
+| [`docs/api-reference.md`](docs/api-reference.md)             | Referensi semua endpoint (dibuat otomatis dari kode)                              |
+| [`docs/openapi.json`](docs/openapi.json)                     | Spesifikasi OpenAPI 3 untuk generator client & Postman                            |
+| [`apps/api/README.md`](apps/api/README.md)                   | Arsitektur API, perintah, ringkasan keamanan                                      |
+| [`docs/demo-umkm.md`](docs/demo-umkm.md)                     | Skenario demo ke UMKM dan lembar feedback                                         |
+| [`ds/README.md`](ds/README.md)                               | Notebook analisis, sumber data SQL                                                |
+| [`ds/api/README.md`](ds/api/README.md)                       | Analytics API untuk dasbor penjual                                                |
+| [`ai/README.md`](ai/README.md)                               | Layanan intent dan ekstraksi pesanan                                              |
+| [`AGENTS.md`](AGENTS.md)                                     | Aturan kode untuk anggota tim dan AI coding agent                                 |
+| [Project Board](https://github.com/users/Tayen15/projects/3) | Papan tugas capstone (per role, status, dan deadline)                             |
 
 ## Deploy
 
