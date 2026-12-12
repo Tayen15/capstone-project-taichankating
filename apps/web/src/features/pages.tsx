@@ -1,5 +1,6 @@
 import { Providers } from '@/components/app/providers'
 import { ProtectedPage } from '@/components/app/protected-page'
+import { qrTokenFromPath } from '@/lib/links'
 import { AntreanApp } from './antrean/antrean-app'
 import { DasborApp } from './dasbor/dasbor-app'
 import { DapurApp } from './dapur/dapur-app'
@@ -69,8 +70,8 @@ export const LayarPage = () => (
   </Providers>
 )
 
-export const QrPage = ({ token }: { token: string }) => (
+export const QrPage = ({ token }: { token?: string }) => (
   <Providers>
-    <QrApp token={token} />
+    <QrApp token={token || qrTokenFromPath(window.location.pathname)} />
   </Providers>
 )

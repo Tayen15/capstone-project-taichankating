@@ -1,0 +1,11 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro'
+import { QrPage } from '@/features/pages'
+
+// Versi statis `/qr/[qrToken]` untuk hosting tanpa SSR (Cloudflare Pages): `public/_redirects`
+// menulis ulang `/qr/<token>` ke halaman ini, lalu token dibaca dari URL di browser.
+---
+
+<BaseLayout title="Pesan dari Meja">
+  <QrPage client:only="react" />
+</BaseLayout>
