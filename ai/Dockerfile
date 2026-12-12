@@ -1,11 +1,22 @@
-FROM python:3.12-slim
+FROM python:3.12-slim AS build
 
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
-WORKDIR /app
+ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+RUN apt-get update && apt-get install -y --no-install-recommends binutils && rm -rf /var/lib/apt/lists/*
+RUN python -m venv /venv
+ENV PATH=/venv/bin:$PATH
 
 COPY requirements.txt .
-RUN pip install -r requirements.txt
+# Buang test bawaan paket, cache bytecode, dan simbol debug .so (scipy/numpy/sklearn) agar image ramping.
+RUN pip install -r requirements.txt \
+    && find /venv -depth -type d \( -name tests -o -name __pycache__ \) -exec rm -rf {} + \
+    && find /venv -name '*.so*' -type f -exec strip --strip-unneeded {} + 2>/dev/null; true
 
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH=/venv/bin:$PATH
+WORKDIR /app
+
+COPY --from=build /venv /venv
 COPY app ./app
 COPY artifacts ./artifacts
 
