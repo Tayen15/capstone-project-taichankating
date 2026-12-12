@@ -1,0 +1,133 @@
+# Taichan Kating — seluruh backend sebagai satu resource Coolify (build pack "Docker Compose").
+# Coolify: Base Directory "/", Docker Compose Location "/deploy/coolify/docker-compose.yml".
+# Build context relatif ke root repo (Coolify menjalankan compose dari base directory).
+# Lokal dari root repo: docker compose --project-directory . -f deploy/coolify/docker-compose.yml up --build
+# Domain publik diatur per service di Coolify (api, analytics, bot); db dan ai hanya internal.
+# Rahasia diisi di tab Environment Variables Coolify, lihat README.md di folder ini.
+name: taichan
+
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: '3'
+
+services:
+  db:
+    <<: *hardening
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: taichan
+      POSTGRES_DB: taichan
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?wajib diisi}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    mem_limit: 512m
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U taichan -d taichan']
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  api:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment:
+      # development = boleh PAYMENT_PROVIDER=mock (demo). Production wajib ngonlenin.
+      NODE_ENV: ${NODE_ENV:-development}
+      DATABASE_URL: postgres://taichan:${POSTGRES_PASSWORD}@db:5432/taichan
+      RUN_MIGRATIONS: 'true'
+      AUTH_SECRET: ${AUTH_SECRET:?isi AUTH_SECRET (openssl rand -hex 32)}
+      SERVICE_API_KEY: ${SERVICE_API_KEY:?isi SERVICE_API_KEY (openssl rand -hex 32)}
+      CORS_ORIGINS: ${PUBLIC_WEB_URL:?isi PUBLIC_WEB_URL}
+      PUBLIC_WEB_URL: ${PUBLIC_WEB_URL}
+      TRUST_PROXY: 'true'
+      PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-mock}
+      NGONLENIN_MERCHANT_ID: ${NGONLENIN_MERCHANT_ID:-}
+      NGONLENIN_API_KEY: ${NGONLENIN_API_KEY:-}
+      NGONLENIN_WEBHOOK_SECRET: ${NGONLENIN_WEBHOOK_SECRET:-}
+    depends_on:
+      db:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    mem_limit: 384m
+    pids_limit: 256
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:3000/health']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  analytics:
+    <<: *hardening
+    build:
+      context: ds/api
+    environment:
+      DATABASE_URL: postgresql://taichan:${POSTGRES_PASSWORD}@db:5432/taichan
+      AUTH_SECRET: ${AUTH_SECRET}
+      CORS_ORIGINS: ${PUBLIC_WEB_URL}
+    depends_on:
+      db:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    mem_limit: 256m
+
+  ai:
+    <<: *hardening
+    build:
+      context: ai
+    environment:
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    mem_limit: 768m
+
+  bot:
+    <<: *hardening
+    build:
+      context: bot
+    environment:
+      AI_URL: http://ai:8000
+      API_URL: http://api:3000
+      # mock = pesanan disimpan di memori bot. http = lewat API (belum menerima source=telegram).
+      BACKEND_MODE: ${BOT_BACKEND_MODE:-mock}
+      SERVICE_API_KEY: ${SERVICE_API_KEY}
+      API_ACCEPTS_TELEGRAM: '0'
+      WEB_URL: ${PUBLIC_WEB_URL}
+      TG_BOT_TOKEN: ${TG_BOT_TOKEN:-}
+      TG_WEBHOOK_SECRET: ${TG_WEBHOOK_SECRET:-}
+      WA_ACCESS_TOKEN: ${WA_ACCESS_TOKEN:-}
+      WA_PHONE_NUMBER_ID: ${WA_PHONE_NUMBER_ID:-}
+      WA_VERIFY_TOKEN: ${WA_VERIFY_TOKEN:-}
+      WA_APP_SECRET: ${WA_APP_SECRET:-}
+    depends_on:
+      - ai
+      - api
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    mem_limit: 256m
+
+volumes:
+  db-data:
