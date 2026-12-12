@@ -226,6 +226,7 @@ AI dan DS memakai Python; lihat [`ai/README.md`](ai/README.md) dan [`ds/README.m
 | [`ds/api/README.md`](ds/api/README.md)           | Analytics API untuk dasbor penjual                                                |
 | [`ai/README.md`](ai/README.md)                   | Layanan intent dan ekstraksi pesanan                                              |
 | [`AGENTS.md`](AGENTS.md)                         | Aturan kode untuk anggota tim dan AI coding agent                                 |
+| [Project Board](https://github.com/users/Tayen15/projects/3) | Papan tugas capstone (per role, status, dan deadline)         |
 
 ## Deploy
 
