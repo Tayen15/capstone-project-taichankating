@@ -9,3 +9,13 @@ export function orderLink(orderId: string): string {
 export function qrLink(qrToken: string): string {
   return `${SITE_URL}/qr/${qrToken}`
 }
+
+/** Token dari path `/qr/<token>`. Dipakai di hosting statis (Cloudflare Pages) yang tidak punya SSR. */
+export function qrTokenFromPath(pathname: string): string {
+  const segment = pathname.split('/qr/')[1]?.split('/')[0] ?? ''
+  try {
+    return decodeURIComponent(segment)
+  } catch {
+    return ''
+  }
+}
