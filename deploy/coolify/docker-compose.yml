@@ -1,5 +1,7 @@
 # Taichan Kating — seluruh backend sebagai satu resource Coolify (build pack "Docker Compose").
 # Coolify: Base Directory "/", Docker Compose Location "/deploy/coolify/docker-compose.yml".
+# Build context relatif ke root repo (Coolify menjalankan compose dari base directory).
+# Lokal dari root repo: docker compose --project-directory . -f deploy/coolify/docker-compose.yml up --build
 # Domain publik diatur per service di Coolify (api, analytics, bot); db dan ai hanya internal.
 # Rahasia diisi di tab Environment Variables Coolify, lihat README.md di folder ini.
 name: taichan
@@ -34,7 +36,7 @@ services:
   api:
     <<: *hardening
     build:
-      context: ../..
+      context: .
       dockerfile: apps/api/Dockerfile
     environment:
       # development = boleh PAYMENT_PROVIDER=mock (demo). Production wajib ngonlenin.
@@ -70,7 +72,7 @@ services:
   analytics:
     <<: *hardening
     build:
-      context: ../../ds/api
+      context: ds/api
     environment:
       DATABASE_URL: postgresql://taichan:${POSTGRES_PASSWORD}@db:5432/taichan
       AUTH_SECRET: ${AUTH_SECRET}
@@ -88,7 +90,7 @@ services:
   ai:
     <<: *hardening
     build:
-      context: ../../ai
+      context: ai
     environment:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
@@ -102,7 +104,7 @@ services:
   bot:
     <<: *hardening
     build:
-      context: ../../bot
+      context: bot
     environment:
       AI_URL: http://ai:8000
       API_URL: http://api:3000
